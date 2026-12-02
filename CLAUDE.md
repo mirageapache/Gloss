@@ -1,0 +1,35 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project state
+
+Gloss (隨註) is a personal-use Chrome extension (Manifest V3, loaded unpacked via developer mode, primarily used on macOS) that shows Traditional Chinese (Taiwan usage) dictionary info or translations for English text the user deliberately selects.
+
+The repo is **planning-only so far**: no code, no build, no tests. The source of truth for what to build is:
+
+- [docs/dev_plan.md](docs/dev_plan.md) — architecture, file layout, `manifest.json` draft, design rules (§4), phased task lists (§5), Note format and Notes System contract (§6), risks (§7), test checklist (§9). When implementing, follow the phase checklists in order and tick items off there.
+- [docs/GLOSSARY.md](docs/GLOSSARY.md) — domain language. Use these terms (Trigger, Lookup, Word / Phrase / Passage, Lemma, Context, Translation Source, Excluded Site, Note, Snapshot, Pending Note) in code identifiers, comments, and discussion; avoid the synonyms each entry lists under _Avoid_.
+- [docs/adr/](docs/adr/) — architecture decisions. Record new decisions here as numbered ADRs in the same style.
+
+All docs are written in Traditional Chinese; keep that when editing them. Every Chinese string the extension outputs must be Traditional Chinese with Taiwan usage (e.g. 軟體, not 软件).
+
+## Architecture invariants
+
+These span several planned files and are easy to violate:
+
+- **All network calls happen in the background service worker** (translation, dictionary, Claude, Notes System), never in the content script, to avoid CORS. Content script ↔ background talk only via `chrome.runtime.sendMessage` / `onMessage`.
+- **No static `content_scripts` in the manifest.** The service worker registers the content script dynamically (`allFrames: true`), converting the Excluded Site list (domains with all subdomains, or IP addresses) to `excludeMatches`. Register only on `onInstalled` and when the list changes, checking `getRegisteredContentScripts()` first — registrations persist across sessions, so re-registering on every worker start throws.
+- **Excluded Sites are enforced twice** (dev_plan.md §4.6): no injection, *and* every background entry point (content-script messages, context menu, shortcut, action click, PDF viewer messages) calls `isExcluded(url)` before doing anything. The second layer covers tabs opened before a list change and the triggers that bypass the content script. For the PDF viewer, check the PDF's source URL, not the `chrome-extension://` URL. The default list is empty; never hard-code real intranet domains.
+- **One message, one response.** Staged popup content uses two messages (`lookup`, then `enrich`), each carrying a `requestId`; the content script drops responses whose ID is not the current Lookup's.
+- **Lookup kind depends only on the text**, never on how it was triggered (gesture, context menu, or shortcut all produce the same Lookup). Text with no English letters produces no Lookup. Classification rules: dev_plan.md §4.2.
+- **The service worker is ephemeral (MV3).** Keep state in `chrome.storage` (settings, keys, Pending Notes in `storage.local`; lookup cache in `storage.session`) or IndexedDB (ECDICT), never in module globals. Pending Note retries run on `chrome.alarms`. Long-running work (the ECDICT import) runs in the Options page, in resumable batches.
+- **Translation Sources share one interface**, `translate(text, targetLang)`, and are tried in the user-configured order with fallback; the popup shows which source answered. Passages are truncated to 3,000 characters with a notice.
+- **The extension does not own notes** (ADR 0001). It writes a Pending Note locally, POSTs it to the separate Notes System, and deletes it only after success. No dedup, no vocab page, no CSV export. The Note JSON shape and response handling (dev_plan.md §6) are a contract with the Notes System; changing them requires changing both sides and bumping `schemaVersion`. Every Note carries a client-generated `id` so that resends are idempotent.
+- **Popup UI lives in Shadow DOM** from the first implementation, to isolate it from page CSS.
+- **No bundler.** Third-party code (PDF.js prebuilt viewer, `compromise`) is vendored into the repo. The background is an ES module; content scripts are classic scripts listed in order and are not injected into extension pages, so the PDF viewer loads them with `<script>` tags.
+- **Trigger**: default is Alt/Option + double-click or drag-select; plain selection must not trigger. Never offer Ctrl as a modifier on macOS (Ctrl+click is right-click). While the modifier is held, `preventDefault()` link clicks. Merge the `dblclick` + `mouseup` pair into one Lookup.
+
+## Data pipeline
+
+`data/ecdict/` is generated, not hand-edited: `scripts/build-ecdict.py` converts the ECDICT CSV (keeps only entries with Chinese definitions, no frequency filtering), converts Chinese fields with OpenCC `s2twp`, builds the inflection → candidate-Lemma table from the `exchange` field and `lemma.en.txt`, and writes the entries as chunk files plus an index so the import can resume. At most 2 candidate Lemmas are shown, ordered by ECDICT frequency, each with its own save-as-Note button; ambiguity is left to the AI explanation rather than resolved heuristically.

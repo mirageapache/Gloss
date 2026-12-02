@@ -9,6 +9,8 @@
 
 ## Consequences
 
-- 擴充套件與 Notes System 之間只靠 Note 的資料格式相連（`kind`、`text`、`lemma`、`context`、`url`、`pageTitle`、`capturedAt`、`snapshot`），修改這個格式需要兩邊一起改。
-- 擴充套件不判斷重複，同一個字收錄多次就送出多筆 Note。
+- 擴充套件與 Notes System 之間只靠 Note 的資料格式相連（`id`、`schemaVersion`、`kind`、`text`、`lemma`、`context`、`url`、`pageTitle`、`capturedAt`、`snapshot`），修改這個格式需要兩邊一起改；不相容的修改要把 `schemaVersion` 加一。
+- 「送出成功才刪除」代表同一筆 Note 可能被送出不只一次（POST 成功但回應遺失時）。因此每筆 Note 帶有擴充套件產生的 `id`，Notes System 收到已存在的 `id` 時必須回報成功且不新增第二筆。
+- 擴充套件不判斷重複，同一個字收錄多次就送出多筆 Note（各有不同的 `id`），由 Notes System 依 `lemma` 合併。
+- 收錄功能不必等 Notes System 完成：開發順序上排在字典模式之後、體驗優化之前，這段期間的 Note 留在本地佇列。
 - 原計畫的生字本頁面（`vocab/`）與 CSV 匯出不再屬於擴充套件。
