@@ -93,6 +93,7 @@ gloss/
 │   │   ├── google-gtx.js      # Google 非官方端點
 │   │   ├── deepl.js
 │   │   └── llm.js
+│   ├── tw-usage.js            # 台灣用語轉換：依對照表做最長比對替換（見 3.3）
 │   ├── ai-explain.js          # AI 依上下文解釋（Claude）
 │   ├── notes-outbox.js        # Pending Note 暫存與送出
 │   ├── cache.js               # 查詢快取
@@ -109,12 +110,13 @@ gloss/
 │   ├── pdfjs/                 # PDF.js 官方預建檢視器（放進 repo）
 │   └── viewer-glue.js         # 下載 PDF、交給檢視器開啟、PDF 專用的 Context 擷取
 ├── data/
+│   ├── tw-phrases.json        # 台灣用語對照表（人工維護，不是產生的；見 3.3）
 │   └── ecdict/                # 由建置腳本產生
 │       ├── index.json         # 版本、分片清單、詞條總數
 │       ├── part-000.json …    # 詞條分片（每片數 MB）
 │       └── lemmas.json        # 詞形反查表
 ├── scripts/
-│   └── build-ecdict.py        # ECDICT CSV → 繁體轉換、刪欄位、建立詞形反查表、輸出分片
+│   └── build-ecdict.py        # ECDICT CSV → 繁體轉換與台灣用語轉換、刪欄位、建立詞形反查表、輸出分片
 └── icons/
 ```
 
@@ -176,7 +178,7 @@ gloss/
 
 - **不依詞頻篩選**：只保留有中文釋義的詞條，並刪掉不需要的欄位，先求覆蓋率（研究文獻常有低頻字）。由腳本輸出實測大小，超過約 60 MB 才考慮篩選。
 - **保留詞頻欄位**（`frq`，沒有時用 `bnc`）：候選 Lemma 排序要用（見 4.3）。
-- **繁體轉換**：中文欄位用 OpenCC 的 `s2twp` 設定（簡體 → 台灣正體，含台灣慣用詞）一次轉好，執行時不需要轉換。
+- **繁體轉換**：中文欄位先用 OpenCC 的 `s2tw` 設定（簡體 → 台灣正體，**只轉字形**），再套用台灣用語對照表（見 3.3），建置時一次轉好，執行時不需要轉換。**不用 `s2twp`**：它內建的用語詞庫會把 `程序` 改成「程式」、`循環` 改成「迴圈」、`文件` 改成「檔案」，查 procedure、circulation、document 時會顯示錯的釋義。
 - **詞形反查表**：由 ECDICT 的 `exchange` 欄位與 `lemma.en.txt` 建立「變化形 → 候選 Lemma」對照表，輸出成 `lemmas.json`。
 - **分片輸出**：詞條切成每片數 MB 的 `part-NNN.json`，並產生 `index.json`（版本、分片清單、詞條總數），讓匯入可以分批進行並從中斷處續傳。
 
@@ -201,6 +203,18 @@ gloss/
 
 > 每個翻譯來源都實作同一個介面 `translate(text, targetLang)`，新增或切換來源時不需要改動其他程式碼。
 > Passage 上限 **3,000 字元**，超過的部分截斷，並在彈窗註明「僅翻譯前 3,000 字」。
+> 不論來自哪個翻譯來源，譯文顯示前都先套用台灣用語對照表（見 3.3）。
+
+### 3.3 台灣用語轉換
+
+`tl=zh-TW` 只保證輸出繁體字，用詞不一定是台灣用語（實測：「用戶資訊」、「優化演算法」）；ECDICT 經 `s2tw` 轉換後也會留下「軟件」、「視頻」、「默認」、「阿司匹林」這類大陸用語。兩者共用同一份**台灣用語對照表** `data/tw-phrases.json`：
+
+- **只收沒有歧義的詞條**：初始內容從 OpenCC 的台灣用語詞庫（`TWPhrases.txt`，約 1,000 條）挑選，**排除在台灣也是正確用語、只是意思不同的詞**。例如 `程序`（手術程序）、`循環`（血液循環）、`局部`（局部麻醉）、`參數`、`項目`、`社區`、`文件`、`支持`、`對象`、`計算機`（台灣指計算器）都不收。直接套用整份詞庫會把「局部麻醉」變成「區域性麻醉」、「血液循環」變成「血液迴圈」。
+- **格式**：`{ "軟件": "軟體", "用戶": "使用者", … }`，key 與 value 都是繁體字形。
+- **套用方式**：由左到右做最長比對替換（`tw-usage.js`），不需要把 OpenCC 放進 repo。`build-ecdict.py` 在 `s2tw` 之後用同一份表、同樣的規則轉換。
+- **維護**：使用時看到大陸用語就把它加進表裡；改了表之後要重跑 `build-ecdict.py` 並重新匯入詞庫，ECDICT 的釋義才會更新。
+
+決策理由見 [ADR 0002](adr/0002-taiwan-usage-curated-phrase-table.md)。
 
 ---
 
@@ -306,6 +320,8 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 - [ ] 用 `getBoundingClientRect()` 計算位置，顯示浮動小視窗；小視窗**從一開始就放在 Shadow DOM 裡**（之後再搬成本較高）
 - [ ] Content script 與 background 之間的訊息傳遞，含 requestId（見 4.7）
 - [ ] Background 呼叫 Google 非官方端點（`tl=zh-TW`）並回傳翻譯；Passage 上限 3,000 字元
+- [ ] Google 端點失敗時（定義見 3.2，含回傳驗證頁面），彈窗顯示「翻譯失敗」；階段 4 加入翻譯來源清單前，沒有備援來源
+- [ ] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
 - [ ] 點擊空白處或按 Esc 關閉小視窗
 - [ ] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
   - [ ] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
@@ -319,7 +335,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 - [ ] Lookup 分類：Word / Phrase / Passage（見 4.2）
 - [ ] 撰寫 `build-ecdict.py`：
   - [ ] 只保留有中文釋義的詞條，刪掉不需要的欄位（保留詞頻），不依詞頻篩選
-  - [ ] 用 OpenCC `s2twp` 把中文欄位轉成繁體
+  - [ ] 用 OpenCC `s2tw` 把中文欄位轉成繁體，再套用 `data/tw-phrases.json`（見 3.1、3.3）
   - [ ] 由 `exchange` 欄位與 `lemma.en.txt` 建立詞形反查表
   - [ ] 輸出分片與 `index.json`，並印出實測大小（超過約 60 MB 再討論是否篩選）
 - [ ] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
@@ -469,7 +485,7 @@ v. 開處方；規定，指定
 | 分段回傳 | 一個訊息只能回應一次；連續查詢時舊回應可能蓋掉新結果 | `lookup` 與 `enrich` 兩個訊息；用 requestId 丟棄過期的回應 |
 | 詞形變化 | 變化形查不到字典 | 詞形反查表 → `compromise` → 原字 → 翻譯 |
 | 一字多個原形 | `leaves`、`saw` 等無法在沒有語境下判斷 | 列出最多 2 個候選（依詞頻排序），各自可收錄；需要時交給 AI 解釋 |
-| 簡繁體 | ECDICT 是簡體中文 | 建置時用 OpenCC `s2twp` 轉換；翻譯 API 指定繁體 |
+| 簡繁體與台灣用語 | ECDICT 是簡體中文；翻譯 API 指定繁體也會出現大陸用語；OpenCC `s2twp` 的用語詞庫會把醫學與一般用語改錯（`局部麻醉` → `區域性麻醉`） | ECDICT 建置時用 `s2tw` 只轉字形；ECDICT 與譯文都套用人工挑選的台灣用語對照表（見 3.3） |
 | 詞庫體積與匯入 | 不依詞頻篩選，體積較大；service worker 可能在匯入途中被回收 | 刪減欄位、分片、存 IndexedDB、`unlimitedStorage`；在 Options 頁面分批匯入並可續傳 |
 | Service Worker 休眠 | MV3 的 background 會被回收，全域變數會消失 | 狀態存進 storage；Pending Note 靠 `chrome.alarms` 定期重試 |
 | 網站樣式衝突 | 網站的 CSS 會影響小視窗 | 從階段 1 就使用 Shadow DOM |
@@ -525,7 +541,8 @@ v. 開處方；規定，指定
 - [ ] 同一個字在同一段出現兩次，分別查詢時 Context 是各自的那一句
 - [ ] 連續快速查兩個字，彈窗顯示的是第二個字的結果
 - [ ] 專有名詞與醫學術語：`hypertension`、`metformin`
-- [ ] 中文輸出皆為繁體台灣用語（例如「軟體」而非「软件」）
+- [ ] 中文輸出皆為繁體台灣用語（例如「軟體」而非「软件」或「軟件」）：查 `software`、`video`、`aspirin` 的字典釋義，以及翻譯 "The server stores user information in memory."
+- [ ] 台灣用語轉換不改錯：翻譯 "The surgery was performed under local anesthesia."、"Exercise improves blood circulation."、"The study followed the standard surgical procedure."，譯文保留「局部麻醉」、「血液循環」、「手術程序」；查 `procedure`、`circulation`、`document` 的字典釋義保留「程序」、「循環」、「文件」
 - [ ] 長段落選取：超過 3,000 字元時截斷並顯示提示
 - [ ] 翻譯備援：讓 Google 端點失敗時，自動改用 DeepL 並標示來源
 - [ ] 斷網時：ECDICT 仍可離線查詢；Free Dictionary 區塊安靜省略
@@ -545,6 +562,7 @@ v. 開處方；規定，指定
 - `chrome.scripting.registerContentScripts`：https://developer.chrome.com/docs/extensions/reference/api/scripting
 - ECDICT 開源英漢詞庫：https://github.com/skywind3000/ECDICT
 - OpenCC（簡繁轉換）：https://github.com/BYVoid/OpenCC
+- OpenCC 台灣用語詞庫（`tw-phrases.json` 的挑選來源）：https://github.com/BYVoid/OpenCC/blob/master/data/dictionary/TWPhrases.txt
 - Free Dictionary API：https://dictionaryapi.dev
 - DeepL API：https://www.deepl.com/pro-api
 - Anthropic API（Claude）：https://docs.anthropic.com
