@@ -279,7 +279,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 ### 4.6 Excluded Site（排除網站）
 
-- Options 裡可編輯的清單，每一筆是**網域或 IP 位址**（院內系統常只有 IP）。儲存時正規化：去掉協定、路徑與連接埠。網域比對**本身與所有子網域**；IP 位址完全相符才算。
+- Options 裡可編輯的清單，每一筆是**網域或 IPv4 位址**（院內系統常只有 IP；不支援 IPv6）。儲存時正規化：去掉協定、路徑與連接埠；無法辨識的輸入（含打錯的協定）整份不儲存並指出是哪一行。網域比對**本身與所有子網域**；IP 位址完全相符才算。
 - **預設清單是空的**，不把院內網域寫進程式碼（repo 可能公開）。安裝後自動開啟 Options 頁面，最上方提示先填入院內網域。
 - 在 Excluded Site 上**完全停用**，連本地 ECDICT 查詢也不做。只做本地查詢不夠，因為按下「列入筆記」一樣會把 Context 送出去。
 
@@ -324,8 +324,8 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 - [ ] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
 - [ ] 點擊空白處或按 Esc 關閉小視窗
 - [ ] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
-  - [ ] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
-  - [ ] 依清單產生 `excludeMatches` 並更新 content script 註冊
+  - [x] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
+  - [x] 依清單產生 `excludeMatches` 並更新 content script 註冊
   - [ ] Background 收到訊息時用 `isExcluded()` 再檢查一次（見 4.6）
 
 **驗收標準**：在任一英文網站按住 Option 選取文字，0.5～1 秒內在旁邊顯示繁體中文翻譯；沒按 Option 的選取不觸發；在 Excluded Site 上完全沒有反應；把一個**已經開著**的網站加進清單後，不重新整理也查不出東西。

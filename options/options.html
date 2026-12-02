@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <title>Gloss 設定</title>
+  <meta name="color-scheme" content="light dark">
+  <style>
+    body {
+      font: 15px/1.6 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      max-width: 640px;
+      margin: 32px auto;
+      padding: 0 20px;
+    }
+    h1 { font-size: 22px; }
+    h2 { font-size: 17px; margin-top: 28px; }
+    .notice {
+      border-left: 4px solid #d97706;
+      background: color-mix(in srgb, #d97706 12%, transparent);
+      padding: 10px 14px;
+      border-radius: 4px;
+    }
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace;
+      padding: 8px;
+    }
+    .hint { opacity: 0.75; font-size: 13px; }
+    button { font: inherit; padding: 6px 18px; margin-top: 10px; }
+    #status { margin-left: 12px; }
+    #status.error { color: #dc2626; }
+    #invalid { color: #dc2626; margin: 6px 0 0; padding-left: 20px; }
+  </style>
+</head>
+<body>
+  <h1>Gloss 設定</h1>
+
+  <p class="notice">
+    請先把不希望文字離開頁面的網站（例如院內系統）填進下方的排除網站清單。
+    Gloss 在這些網站上完全停用，不會查詢，也不會送出任何內容。
+  </p>
+
+  <h2><label for="excluded-sites">排除網站（Excluded Site）</label></h2>
+  <textarea id="excluded-sites" rows="8" spellcheck="false"></textarea>
+  <p class="hint">
+    一行一筆，填網域或 IPv4 位址，例如 example.org 或 10.1.2.3（不支援 IPv6）。
+    網域會連同所有子網域一起排除（填 example.org 也會排除 a.example.org）；IP 位址要完全相符。
+    協定、連接埠與路徑會自動去掉，儲存後請確認清單內容是你要的。
+  </p>
+  <button id="save" type="button">儲存</button>
+  <span id="status" role="status"></span>
+  <ul id="invalid" hidden></ul>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
