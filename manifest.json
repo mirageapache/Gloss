@@ -3,6 +3,7 @@
   "name": "Gloss",
   "description": "瀏覽英文網頁時，按住 Alt／Option 選取文字就顯示繁體中文（台灣用語）的字典資訊或翻譯。",
   "version": "0.1.0",
+  "minimum_chrome_version": "123",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",

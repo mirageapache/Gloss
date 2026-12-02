@@ -71,6 +71,13 @@ export function toExcludeMatches(sites) {
   return sites.map((site) => (isIpv4(site) ? `*://${site}/*` : `*://*.${site}/*`));
 }
 
+// 第二層防護：background 的每個入口在處理前都要先呼叫。
+// 傳入這次請求牽涉到的所有網址（例如來源 frame 與所在分頁），任何一個在清單內就算。
+export async function isExcluded(...urls) {
+  const sites = await loadExcludedSites();
+  return urls.some((url) => isExcludedUrl(url, sites));
+}
+
 export async function loadExcludedSites() {
   const stored = await chrome.storage.local.get(EXCLUDED_SITES_KEY);
   const sites = stored[EXCLUDED_SITES_KEY];

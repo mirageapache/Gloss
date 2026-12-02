@@ -1,7 +1,8 @@
-// Background service worker：content script 動態註冊。
+// Background service worker：content script 動態註冊、訊息路由。
 // service worker 隨時會被回收，這裡不保存任何需要跨事件存活的狀態。
 
-import { EXCLUDED_SITES_KEY, loadExcludedSites, toExcludeMatches } from './excluded.js';
+import { EXCLUDED_SITES_KEY, isExcluded, loadExcludedSites, toExcludeMatches } from './excluded.js';
+import { handleLookup } from './lookup.js';
 
 const CONTENT_SCRIPT_ID = 'gloss-content';
 
@@ -51,4 +52,32 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 chrome.action.onClicked.addListener(() => {
   chrome.runtime.openOptionsPage();
+});
+
+// content script 回報的上層 frame 來源（location.ancestorOrigins）。
+// 沙箱化的 frame 來源是字串 "null"，沒有網域可比對，略過。
+function ancestorOriginsOf(message) {
+  const origins = Array.isArray(message.ancestorOrigins) ? message.ancestorOrigins : [];
+  return origins.filter((origin) => origin !== 'null');
+}
+
+// 一個訊息只有一個回應。Excluded Site 的第二層防護在這裡：
+// 修改清單前就開著的分頁仍留有 content script，所以每個訊息都要再檢查
+// 來源 frame、所在分頁，以及兩者之間的每一層 frame（Excluded Site 的頁面可能內嵌別的網站）。
+async function respondToLookup(message, sender) {
+  try {
+    if (await isExcluded(sender.url, sender.tab?.url, ...ancestorOriginsOf(message))) {
+      return { ok: false, error: 'excluded' };
+    }
+    return await handleLookup(message);
+  } catch (error) {
+    console.error('[Gloss] 處理 Lookup 失敗', error);
+    return { ok: false, error: 'internal' };
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'lookup') return false;
+  respondToLookup(message, sender).then(sendResponse);
+  return true; // 非同步回應
 });

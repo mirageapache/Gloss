@@ -212,6 +212,8 @@ gloss/
 - **只收沒有歧義的詞條**：初始內容從 OpenCC 的台灣用語詞庫（`TWPhrases.txt`，約 1,000 條）挑選，**排除在台灣也是正確用語、只是意思不同的詞**。例如 `程序`（手術程序）、`循環`（血液循環）、`局部`（局部麻醉）、`參數`、`項目`、`社區`、`文件`、`支持`、`對象`、`計算機`（台灣指計算器）都不收。直接套用整份詞庫會把「局部麻醉」變成「區域性麻醉」、「血液循環」變成「血液迴圈」。
 - **格式**：`{ "軟件": "軟體", "用戶": "使用者", … }`，key 與 value 都是繁體字形。
 - **套用方式**：由左到右做最長比對替換（`tw-usage.js`），不需要把 OpenCC 放進 repo。`build-ecdict.py` 在 `s2tw` 之後用同一份表、同樣的規則轉換。
+- **比對不看詞的邊界**：替換是單純的字串比對，key 可能橫跨兩個相鄰的詞。`接口` 會改壞「直**接口**服」、`在線` 會改壞「**在線**上」、`顯存` 會改壞「明**顯存**在」，這類 key 即使本身沒有歧義也不收。
+- **保護詞條**：key 與 value 相同的詞條代表「整串原樣保留」，用來保護裡面較短的 key。例如收了 `內存 → 記憶體` 就要加上 `內存在 → 內存在`（「體內存在」），收了 `算法 → 演算法` 就要加上 `演算法 → 演算法`（否則已經正確的「演算法」會變成「演演算法」）。`tests/tw-usage.test.mjs` 會檢查每個 value 再轉換一次不會改變。
 - **維護**：使用時看到大陸用語就把它加進表裡；改了表之後要重跑 `build-ecdict.py` 並重新匯入詞庫，ECDICT 的釋義才會更新。
 
 決策理由見 [ADR 0002](adr/0002-taiwan-usage-curated-phrase-table.md)。
@@ -287,7 +289,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 1. **不注入**：清單轉成 `excludeMatches`，Excluded Site 上沒有 content script。
 2. **Background 每次都再檢查**：`excluded.js` 提供 `isExcluded(url)`，下列每個入口都要先呼叫，命中就直接結束、不送出任何資料：
-   - content script 傳來的所有訊息（`lookup`、`enrich`、列入筆記、AI 解釋）：檢查訊息來源 frame 的網址**與**所在分頁的網址。
+   - content script 傳來的所有訊息（`lookup`、`enrich`、列入筆記、AI 解釋）：檢查訊息來源 frame 的網址**與**所在分頁的網址，以及兩者之間每一層 frame 的來源（content script 把 `location.ancestorOrigins` 放在訊息裡）。Excluded Site 的頁面可能內嵌別的網站的 iframe，這個 iframe 本身不在清單內，但它是 Excluded Site 頁面的一部分。
    - 右鍵選單、快捷鍵：檢查分頁與 frame 的網址。
    - 按擴充套件圖示開啟 PDF：檢查 PDF 的原始網址。
    - PDF 檢視器裡傳來的訊息：檢查的是 **PDF 的原始網址**，不是檢視器自己的 `chrome-extension://` 網址。
@@ -319,14 +321,14 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 - [ ] 不含英文字母的選取不產生 Lookup
 - [ ] 用 `getBoundingClientRect()` 計算位置，顯示浮動小視窗；小視窗**從一開始就放在 Shadow DOM 裡**（之後再搬成本較高）
 - [ ] Content script 與 background 之間的訊息傳遞，含 requestId（見 4.7）
-- [ ] Background 呼叫 Google 非官方端點（`tl=zh-TW`）並回傳翻譯；Passage 上限 3,000 字元
+- [x] Background 呼叫 Google 非官方端點（`tl=zh-TW`）並回傳翻譯；Passage 上限 3,000 字元
 - [ ] Google 端點失敗時（定義見 3.2，含回傳驗證頁面），彈窗顯示「翻譯失敗」；階段 4 加入翻譯來源清單前，沒有備援來源
-- [ ] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
+- [x] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
 - [ ] 點擊空白處或按 Esc 關閉小視窗
 - [ ] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
   - [x] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
   - [x] 依清單產生 `excludeMatches` 並更新 content script 註冊
-  - [ ] Background 收到訊息時用 `isExcluded()` 再檢查一次（見 4.6）
+  - [x] Background 收到訊息時用 `isExcluded()` 再檢查一次（見 4.6）
 
 **驗收標準**：在任一英文網站按住 Option 選取文字，0.5～1 秒內在旁邊顯示繁體中文翻譯；沒按 Option 的選取不觸發；在 Excluded Site 上完全沒有反應；把一個**已經開著**的網站加進清單後，不重新整理也查不出東西。
 
