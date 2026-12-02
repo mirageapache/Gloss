@@ -12,7 +12,8 @@ const CONTENT_SCRIPT_ID = 'gloss-content';
 async function applyContentScriptRegistration() {
   const script = {
     id: CONTENT_SCRIPT_ID,
-    js: ['content/content.js'],
+    // 一般腳本，依序載入，共用同一個全域範圍。
+    js: ['content/popup-ui.js', 'content/content.js'],
     matches: ['<all_urls>'],
     // 清單清空時也要明確傳空陣列，否則更新時會保留舊的排除規則。
     excludeMatches: toExcludeMatches(await loadExcludedSites()),
@@ -61,23 +62,39 @@ function ancestorOriginsOf(message) {
   return origins.filter((origin) => origin !== 'null');
 }
 
-// 一個訊息只有一個回應。Excluded Site 的第二層防護在這裡：
-// 修改清單前就開著的分頁仍留有 content script，所以每個訊息都要再檢查
-// 來源 frame、所在分頁，以及兩者之間的每一層 frame（Excluded Site 的頁面可能內嵌別的網站）。
-async function respondToLookup(message, sender) {
-  try {
-    if (await isExcluded(sender.url, sender.tab?.url, ...ancestorOriginsOf(message))) {
-      return { ok: false, error: 'excluded' };
-    }
-    return await handleLookup(message);
-  } catch (error) {
-    console.error('[Gloss] 處理 Lookup 失敗', error);
-    return { ok: false, error: 'internal' };
-  }
+// Excluded Site 的第二層防護：修改清單前就開著的分頁仍留有 content script，
+// 所以每個訊息都要再檢查來源 frame、所在分頁，以及兩者之間的每一層 frame
+// （Excluded Site 的頁面可能內嵌別的網站）。
+function isSenderExcluded(message, sender) {
+  return isExcluded(sender.url, sender.tab?.url, ...ancestorOriginsOf(message));
 }
 
+async function respondToLookup(message, sender) {
+  if (await isSenderExcluded(message, sender)) {
+    return { ok: false, error: 'excluded' };
+  }
+  return handleLookup(message);
+}
+
+// content script 用來確認自己是不是在 Excluded Site 上（清單改變後、iframe 載入時）。
+async function respondToIsExcluded(message, sender) {
+  return { excluded: await isSenderExcluded(message, sender) };
+}
+
+const MESSAGE_HANDLERS = {
+  lookup: respondToLookup,
+  'is-excluded': respondToIsExcluded,
+};
+
+// 一個訊息只有一個回應。處理失敗時也要回應，否則 content script 會一直等。
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type !== 'lookup') return false;
-  respondToLookup(message, sender).then(sendResponse);
+  const handler = Object.hasOwn(MESSAGE_HANDLERS, message?.type) ? MESSAGE_HANDLERS[message.type] : null;
+  if (!handler) return false;
+  handler(message, sender)
+    .catch((error) => {
+      console.error(`[Gloss] 處理 ${message.type} 訊息失敗`, error);
+      return { ok: false, error: 'internal' };
+    })
+    .then(sendResponse);
   return true; // 非同步回應
 });

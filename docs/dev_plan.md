@@ -99,9 +99,8 @@ gloss/
 │   ├── cache.js               # 查詢快取
 │   └── vendor/                # compromise（放進 repo，不從網路載入）
 ├── content/
-│   ├── popup-ui.js            # 浮動小視窗（Shadow DOM）
-│   ├── content.js             # Trigger 偵測、連結點擊攔截、位置計算、Context 擷取
-│   └── popup.css
+│   ├── popup-ui.js            # 浮動小視窗（Shadow DOM，樣式寫在檔案裡）、位置計算
+│   └── content.js             # Trigger 偵測、連結點擊攔截、Context 擷取
 ├── options/
 │   ├── options.html
 │   ├── options.js
@@ -143,11 +142,7 @@ gloss/
       "suggested_key": { "default": "Alt+Shift+T" },
       "description": "查詢目前選取的文字"
     }
-  },
-  "web_accessible_resources": [{
-    "resources": ["content/popup.css"],
-    "matches": ["<all_urls>"]
-  }]
+  }
 }
 ```
 
@@ -159,6 +154,8 @@ gloss/
 - `host_permissions: ["<all_urls>"]` 動態註冊 content script 時需要它；它也涵蓋翻譯與字典 API、使用者自訂的 Notes System 網址，以及 PDF 檢視器下載任意網址的 PDF。
 - `action`：在 PDF 分頁按擴充套件圖示，就用內建檢視器開啟同一份 PDF；在其他分頁則開啟 Options 頁面（見階段 5）。
 - `commands`：快捷鍵可在 `chrome://extensions/shortcuts` 修改，不需要自己做設定畫面。
+- **沒有 `web_accessible_resources`**。小視窗的樣式寫在 `popup-ui.js` 裡，用 `adoptedStyleSheets` 套用到 Shadow DOM，不另外載入 CSS 檔：開放檔案給網頁讀取會讓任何網頁偵測到這個擴充套件，而且樣式載入失敗時小視窗會顯示不出來。
+- 上面是完整版的草稿；實際的 `manifest.json` 只宣告目前用到的權限，其餘（`unlimitedStorage`、`contextMenus`、`alarms`、`commands`）在第一次用到的階段加入。
 
 ---
 
@@ -296,6 +293,8 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 第 2 層是必要的，因為：右鍵選單與快捷鍵不靠 content script；修改清單前就開著的分頁仍留有 content script；PDF 檢視器是擴充套件自己的頁面，`excludeMatches` 管不到。
 
+已經注入的 content script 在清單改變時（以及 iframe 載入時）會用 `is-excluded` 訊息問 background 自己是不是在 Excluded Site 上；是的話連「按住修飾鍵點連結」都不再攔截，做到完全沒有反應。是否排除一律由 background 判斷，content script 不自己比對清單。
+
 ### 4.7 訊息與快取
 
 - **一個請求只有一個回應**：`sendMessage` 的 `sendResponse` 只能呼叫一次，所以分段顯示用兩個訊息（`lookup`、`enrich`），不是一個訊息回兩次。非同步處理的 `onMessage` 監聽器要 `return true`。
@@ -315,17 +314,17 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 ### 階段 1：MVP — Alt + 選取即翻譯（約 0.5～1 天）
 
-- [ ] Content script 監聽 `dblclick` 與 `mouseup`，**只在按住 Alt／Option 時**以 `window.getSelection()` 取得文字（先寫死預設 Trigger，設定介面留到階段 4）
-- [ ] 合併雙擊產生的 `dblclick` 與 `mouseup`，只觸發一次
-- [ ] 按住 Alt／Option 點到連結文字時，攔截連結的預設行為
-- [ ] 不含英文字母的選取不產生 Lookup
-- [ ] 用 `getBoundingClientRect()` 計算位置，顯示浮動小視窗；小視窗**從一開始就放在 Shadow DOM 裡**（之後再搬成本較高）
-- [ ] Content script 與 background 之間的訊息傳遞，含 requestId（見 4.7）
+- [x] Content script 監聽 `dblclick` 與 `mouseup`，**只在按住 Alt／Option 時**以 `window.getSelection()` 取得文字（先寫死預設 Trigger，設定介面留到階段 4）
+- [x] 合併雙擊產生的 `dblclick` 與 `mouseup`，只觸發一次
+- [x] 按住 Alt／Option 點到連結文字時，攔截連結的預設行為
+- [x] 不含英文字母的選取不產生 Lookup
+- [x] 用 `getBoundingClientRect()` 計算位置，顯示浮動小視窗；小視窗**從一開始就放在 Shadow DOM 裡**（之後再搬成本較高）
+- [x] Content script 與 background 之間的訊息傳遞，含 requestId（見 4.7）
 - [x] Background 呼叫 Google 非官方端點（`tl=zh-TW`）並回傳翻譯；Passage 上限 3,000 字元
-- [ ] Google 端點失敗時（定義見 3.2，含回傳驗證頁面），彈窗顯示「翻譯失敗」；階段 4 加入翻譯來源清單前，沒有備援來源
+- [x] Google 端點失敗時（定義見 3.2，含回傳驗證頁面），彈窗顯示「翻譯失敗」；階段 4 加入翻譯來源清單前，沒有備援來源
 - [x] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
-- [ ] 點擊空白處或按 Esc 關閉小視窗
-- [ ] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
+- [x] 點擊空白處或按 Esc 關閉小視窗
+- [x] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
   - [x] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
   - [x] 依清單產生 `excludeMatches` 並更新 content script 註冊
   - [x] Background 收到訊息時用 `isExcluded()` 再檢查一次（見 4.6）
