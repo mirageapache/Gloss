@@ -2,54 +2,233 @@
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="utf-8">
-  <title>Gloss 設定</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <title>Gloss 設定</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --page: light-dark(#f6f6f8, #18181b);
+      --surface: light-dark(#ffffff, #232327);
+      --text: light-dark(#1d1d21, #ececf1);
+      --muted: light-dark(#6b6b76, #a1a1ac);
+      --border: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 12%));
+      --field: light-dark(#fbfbfc, #1c1c20);
+      --accent: light-dark(#2563eb, #8ab4ff);
+      --on-accent: light-dark(#ffffff, #10172a);
+      --warning: light-dark(#a15c07, #f5b85a);
+      --danger: light-dark(#b42318, #ff9b8f);
+      --success: light-dark(#157f3b, #6fd69a);
+      --shadow: light-dark(rgb(15 15 30 / 8%), rgb(0 0 0 / 40%));
+      accent-color: var(--accent);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
     body {
-      font: 15px/1.6 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
-      max-width: 640px;
-      margin: 32px auto;
-      padding: 0 20px;
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+      font: 15px/1.65 system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    h1 { font-size: 22px; }
-    h2 { font-size: 17px; margin-top: 28px; }
-    .notice {
-      border-left: 4px solid #d97706;
-      background: color-mix(in srgb, #d97706 12%, transparent);
-      padding: 10px 14px;
-      border-radius: 4px;
+
+    main {
+      max-width: 680px;
+      margin-inline: auto;
+      padding: 40px 20px 64px;
     }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+    header img { width: 40px; height: 40px; }
+    h1 { margin: 0; font-size: 22px; line-height: 1.3; }
+    .tagline { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+
+    .callout {
+      display: flex;
+      gap: 10px;
+      margin: 0 0 20px;
+      padding: 12px 16px;
+      border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--warning) 9%, var(--surface));
+      text-wrap: pretty;
+    }
+    .callout svg { flex: none; width: 18px; height: 18px; margin-top: 3px; color: var(--warning); }
+
+    .card {
+      padding: 22px 24px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: 0 1px 2px var(--shadow), 0 8px 24px -12px var(--shadow);
+    }
+    .card h2 { margin: 0 0 4px; font-size: 17px; }
+    .card h2 label { cursor: pointer; }
+    .card h2 small { margin-left: 6px; color: var(--muted); font-size: 13px; font-weight: normal; }
+    .description { margin: 0 0 14px; color: var(--muted); font-size: 14px; text-wrap: pretty; }
+
     textarea {
+      display: block;
       width: 100%;
-      box-sizing: border-box;
-      font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace;
-      padding: 8px;
+      field-sizing: content;
+      min-height: calc(6lh + 22px);
+      max-height: calc(20lh + 22px);
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--field);
+      color: inherit;
+      font: 14px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      resize: vertical;
+      transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
     }
-    .hint { opacity: 0.75; font-size: 13px; }
-    button { font: inherit; padding: 6px 18px; margin-top: 10px; }
-    #status { margin-left: 12px; }
-    #status.error { color: #dc2626; }
-    #invalid { color: #dc2626; margin: 6px 0 0; padding-left: 20px; }
+    textarea::placeholder { color: var(--muted); opacity: 1; }
+    textarea:focus-visible {
+      /* 透明外框：強制色彩模式會移除 box-shadow，這時改顯示系統顏色的外框 */
+      outline: 2px solid transparent;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+    }
+    textarea[aria-invalid="true"] { border-color: var(--danger); }
+    textarea[aria-invalid="true"]:focus-visible {
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent);
+    }
+
+    .rules {
+      margin: 12px 0 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .rules li + li { margin-top: 2px; }
+    code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--text) 7%, transparent);
+      font: 0.92em ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    .invalid {
+      margin: 14px 0 0;
+      padding: 10px 14px;
+      border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+      color: var(--danger);
+      font-size: 14px;
+    }
+    .invalid p { margin: 0 0 4px; font-weight: 600; }
+    .invalid ul { margin: 0; padding-left: 20px; }
+    .invalid li { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .primary {
+      padding: 8px 22px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      transition: box-shadow 150ms ease-out, scale 150ms ease-out, filter 150ms ease-out;
+    }
+    .primary:hover { filter: brightness(1.08); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 35%, transparent); }
+    .primary:active { scale: 0.97; }
+    :where(a, button):focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 3px;
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 1lh;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .status[data-state="saved"] { color: var(--success); }
+    .status[data-state="error"] { color: var(--danger); }
+    .status[data-state="saved"]::before { content: "✓" / ""; font-weight: 700; }
+
+    footer {
+      margin-top: 24px;
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      textarea, .primary { transition-duration: 0s; }
+      .primary:active { scale: 1; }
+    }
+    @media (forced-colors: active) {
+      .primary { border: 1px solid ButtonText; }
+    }
   </style>
 </head>
 <body>
-  <h1>Gloss 設定</h1>
+  <main>
+    <header>
+      <img src="../icons/icon-128.png" alt="">
+      <div>
+        <h1>Gloss 設定</h1>
+        <p class="tagline">在英文網頁上選取文字，查看繁體中文（台灣用語）的字典與翻譯</p>
+      </div>
+    </header>
 
-  <p class="notice">
-    請先把不希望文字離開頁面的網站（例如院內系統）填進下方的排除網站清單。
-    Gloss 在這些網站上完全停用，不會查詢，也不會送出任何內容。
-  </p>
+    <p class="callout">
+      <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 2.5 3.5 5v4.6c0 4 2.8 6.9 6.5 7.9 3.7-1 6.5-3.9 6.5-7.9V5L10 2.5Z"/>
+        <path d="M10 7v3.5M10 13.2v.3"/>
+      </svg>
+      <span>請先把不希望文字離開頁面的網站（例如院內系統）填進下方的排除網站清單。Gloss 在這些網站上完全停用，不會查詢，也不會送出任何內容。</span>
+    </p>
 
-  <h2><label for="excluded-sites">排除網站（Excluded Site）</label></h2>
-  <textarea id="excluded-sites" rows="8" spellcheck="false"></textarea>
-  <p class="hint">
-    一行一筆，填網域或 IPv4 位址，例如 example.org 或 10.1.2.3（不支援 IPv6）。
-    網域會連同所有子網域一起排除（填 example.org 也會排除 a.example.org）；IP 位址要完全相符。
-    協定、連接埠與路徑會自動去掉，儲存後請確認清單內容是你要的。
-  </p>
-  <button id="save" type="button">儲存</button>
-  <span id="status" role="status"></span>
-  <ul id="invalid" hidden></ul>
+    <section class="card" aria-labelledby="excluded-heading">
+      <h2 id="excluded-heading"><label for="excluded-sites">排除網站</label><small>Excluded Site</small></h2>
+      <p class="description" id="excluded-description">一行一筆，填網域或 IPv4 位址。</p>
+
+      <textarea id="excluded-sites" spellcheck="false" autocomplete="off" aria-invalid="false"
+        aria-describedby="excluded-description excluded-rules"
+        placeholder="例如：&#10;example.org&#10;intranet.example.com&#10;10.1.2.3"></textarea>
+
+      <ul class="rules" id="excluded-rules">
+        <li>網域會連同所有子網域一起排除：填 <code>example.org</code> 也會排除 <code>a.example.org</code>。</li>
+        <li>IP 位址要完全相符，不支援 IPv6。</li>
+        <li>協定、連接埠與路徑會自動去掉，儲存後請確認清單內容是你要的。</li>
+      </ul>
+
+      <div class="invalid" id="invalid-box" hidden>
+        <p>下列幾行不是有效的網域或 IPv4 位址：</p>
+        <ul id="invalid"></ul>
+      </div>
+
+      <div class="actions">
+        <button id="save" class="primary" type="button">儲存</button>
+        <span id="status" class="status" role="status"></span>
+      </div>
+    </section>
+
+    <footer id="version"></footer>
+  </main>
 
   <script type="module" src="options.js"></script>
 </body>
