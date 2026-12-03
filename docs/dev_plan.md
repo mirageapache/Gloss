@@ -264,7 +264,7 @@ Word 的細節：
 ### 4.3 詞形還原（Lemma）
 
 - 由詞形反查表取得**候選 Lemma，最多顯示 2 個**。例如 `leaves` 的候選是 leaf 與 leave，`saw` 的候選是 saw 與 see。
-- **候選的組成**：反查表列出的 Lemma；原字本身如果也是原形（在 ECDICT 有自己的詞形變化，或沒有 `0:` 原形標記），也算一個候選。
+- **候選的組成**：反查表列出的 Lemma；原字本身如果也是原形（在 ECDICT 有自己的詞形變化，或沒有 `0:` 原形標記），或釋義裡有自己的形容詞、副詞意思（`a.`、`adj.`、`adv.`），也算一個候選。例如 `left` 的候選是 leave 與 left（左邊的），`used` 是 use 與 used（二手的）。名詞意思不算，否則 `doctors` 這類複數會重複列出自己。
 - **排序**：依 ECDICT 詞頻由高到低（詞頻排名用 `frq`，沒有時用 `bnc`；沒有詞頻的排最後，同名次依字母），取前 2 個。
 - **在建置時算好**：`build-ecdict.py` 把每個字的候選（已排序、最多 2 個）寫進 `lemmas.json`，key 是小寫的字，比對不分大小寫（`polished` 的候選是只有大寫詞條的 `Polish`）。不在表裡的字，候選就是它自己。判斷原形時不算指回自己的變化形（`prescribed` 的 `d:prescribed`）。
 - `lemma.en.txt` 只用來補 ECDICT 沒有標出原形的字；字本身在 ECDICT 是原形時不採用，否則會出現 `they → it`、`princess → princes` 這類錯誤的候選。

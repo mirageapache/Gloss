@@ -179,15 +179,23 @@ def is_base_form(word, exchange):
     return not has_lemma or bool(inflections_of(word, exchange))
 
 
+# 釋義裡有形容詞或副詞的意思：left（左邊的）、used（二手的）、lying（橫躺的）這類字雖然是變化形，
+# 本身也是常用的字，要和原形一起列為候選。名詞不算，否則 doctors 這類複數也會重複列出自己。
+OWN_MEANING = re.compile(r'^(a|adj|adv)\.', re.MULTILINE)
+
+
 def build_candidate_table(entries, lemma_txt_path):
     """回傳 {小寫的查詢字: [候選 Lemma…]}，最多 MAX_CANDIDATES 個，已依詞頻排序。
 
-    候選 = 反查得到的 Lemma，加上這個字本身（如果它也是原形）。只列出反查得到 Lemma 的字；
+    候選 = 反查得到的 Lemma，加上這個字本身（如果它也是原形，或有自己的形容詞、副詞意思）。只列出反查得到 Lemma 的字；
     不在表裡的字，執行時候選就是它自己。比對不分大小寫（ECDICT 沒有只差在大小寫的重複詞條，
     但 Polish、China 這類常用字只有大寫的詞條）；候選用詞庫裡的原始寫法。"""
     canonical = {word.lower(): word for word, *_ in entries}
+    # 匯入時以小寫的字當 IndexedDB 的 key，只差在大小寫的詞條會互相覆蓋
+    assert len(canonical) == len(entries), 'ECDICT 出現只差在大小寫的重複詞條'
     frequency = {word: freq for word, _, _, _, freq in entries}
     base = {word for word, _, _, exchange, _ in entries if is_base_form(word, exchange)}
+    own_meaning = {word for word, _, translation, _, _ in entries if OWN_MEANING.search(translation)}
     candidates = {}
 
     def add(form, lemma):
@@ -223,7 +231,7 @@ def build_candidate_table(entries, lemma_txt_path):
     table = {}
     for form, lemmas in sorted(candidates.items()):
         own = canonical.get(form)
-        if own in base:
+        if own in base or own in own_meaning:
             lemmas = lemmas | {own}
         table[form] = sorted(lemmas, key=sort_key)[:MAX_CANDIDATES]
     return table
