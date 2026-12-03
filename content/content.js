@@ -5,7 +5,7 @@
 (() => {
   // 雙擊時 mouseup 與 dblclick 會接連觸發；等這麼久再處理，兩個事件就合併成一次 Lookup。
   const TRIGGER_MERGE_MS = 50;
-  // 回應超過這麼久才顯示「翻譯中」，一般情況下不會閃一下。
+  // 回應超過這麼久才顯示「查詢中」，一般情況下不會閃一下。
   const LOADING_DELAY_MS = 300;
 
   let mergeTimer = null;
@@ -92,12 +92,16 @@
 
     if (response === null) {
       GlossPopup.showError(getAnchorRect, 'Gloss 已重新載入或停用，請重新整理這個分頁');
+    } else if (response?.ok && response.dictionary) {
+      GlossPopup.showDictionary(getAnchorRect, response.dictionary);
     } else if (response?.ok) {
-      GlossPopup.showTranslation(getAnchorRect, response.translation);
+      GlossPopup.showTranslation(getAnchorRect, response.translation, {
+        dictionaryNotReady: response.dictionaryNotReady === true,
+      });
     } else if (response?.error === 'translation-failed' || response?.error === 'internal') {
       GlossPopup.showError(getAnchorRect, '翻譯失敗');
     } else {
-      // 'excluded' 或 'no-english'：完全沒有反應（也收起可能已經出現的「翻譯中」）。
+      // 'excluded' 或 'no-english'：完全沒有反應（也收起可能已經出現的「查詢中」）。
       // 不用 closePopup：它會取消剛剛才觸發、還在合併等待中的下一次 Lookup。
       currentRequestId = null;
       GlossPopup.hide();

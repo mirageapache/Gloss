@@ -65,7 +65,10 @@ process.on('exit', () => {
 
 // watchWorker：監聽 service worker 的錯誤。這會讓 DevTools 連著 worker，使它不會閒置停止；
 // 要測 worker 被 Chrome 停掉後的行為（cold-start）時設為 false。
-export async function launch({ args = [], headless = true, userDataDir, watchWorker = true, protocolTimeout = 20000 } = {}) {
+// dictionary：安裝後 Options 頁面會自動開啟並匯入詞庫（約半分鐘），匯入完成前 Word 與 Phrase 改用翻譯。
+//   'race'（預設）不處理，'skip' 立刻關掉 Options 頁面讓詞庫維持未完成（Word 一定走翻譯），
+//   'import' 等到匯入完成才回傳（Word 一定查詞庫）。
+export async function launch({ args = [], headless = true, userDataDir, watchWorker = true, protocolTimeout = 20000, dictionary = 'race' } = {}) {
   if (!userDataDir) {
     userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gloss-e2e-'));
     profiles.add(userDataDir);
@@ -88,6 +91,18 @@ export async function launch({ args = [], headless = true, userDataDir, watchWor
     await cdp.send('Runtime.enable');
     cdp.on('Runtime.exceptionThrown', (e) => swErrors.push(e.exceptionDetails.exception?.description || e.exceptionDetails.text));
     cdp.on('Runtime.consoleAPICalled', (e) => { if (e.type === 'error') swErrors.push(e.args.map((a) => a.value ?? a.description).join(' ')); });
+  }
+  if (dictionary !== 'race') {
+    const options = await browser.waitForTarget((t) => t.url().startsWith(`chrome-extension://${extId}/options/options.html`), { timeout: 8000 });
+    const page = await options.page();
+    if (dictionary === 'skip') {
+      await page.close();
+    } else {
+      // 自己輪詢：waitForFunction 是一個等到條件成立才回來的呼叫，會超過 protocolTimeout。
+      const state = () => page.evaluate(() => document.getElementById('dictionary-status')?.dataset.state);
+      for (let i = 0; i < 480 && (await state()) !== 'saved'; i++) await sleep(500);
+      if ((await state()) !== 'saved') throw new Error(`詞庫匯入沒有完成：${await state()}`);
+    }
   }
   return { browser, extId, swTarget, userDataDir, swErrors };
 }

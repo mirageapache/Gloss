@@ -14,13 +14,16 @@ export function classifyLookup(selection) {
   return 'passage';
 }
 
-// 只去掉包在外面的引號、括號與句讀，不去掉其他符號：C++、C#、.NET、-ing 的符號是字的一部分。
+// 只去掉包在外面的引號、括號與句讀（連同它們和字之間的空白，例如「— hello —」），
+// 不去掉其他符號：C++、C#、.NET、-ing 的符號是字的一部分。
 // 結尾的句點另外處理（e.g.、U.S. 這類縮寫本身就帶句點）。
-const LEADING_PUNCTUATION = /^['"“”«»‹›「『(\[{<¿¡—–]+/u;
-const TRAILING_PUNCTUATION = /['"“”«»‹›」』)\]}>,;:!?…—–]+$/u;
+const LEADING_PUNCTUATION = /^[\s'"“”«»‹›「『(\[{<¿¡—–]+/u;
+const TRAILING_PUNCTUATION = /[\s'"“”«»‹›」』)\]}>,;:!?…—–]+$/u;
 
 // Word 與 Phrase 查字典時依序嘗試的寫法（dev_plan.md 4.2）：
-// 原樣 → 去掉結尾句點 → 全部轉小寫 → 去掉所有格的 's（doctor's）。
+// 去掉結尾句點 → 原樣 → 全部轉小寫 → 去掉所有格的 's（doctor's）。
+// 結尾的句點多半是句號，先試去掉的寫法，句尾的 in.、No. 才不會查到 in.（英寸）、No.（號碼）這類縮寫詞條；
+// 字中間也有句點的縮寫（e.g.、U.S.）結尾的句點是字的一部分，先試原樣。
 // 彎引號與修飾字母的撇號（don’t、donʼt）先換成 ECDICT 用的直撇號。沒有字母或數字時回傳空陣列。
 export function dictionaryQueryForms(text) {
   const stripped = text
@@ -29,7 +32,8 @@ export function dictionaryQueryForms(text) {
     .replace(TRAILING_PUNCTUATION, '');
   if (!HAS_WORD_CHARACTER.test(stripped)) return [];
   const withoutPeriod = stripped.replace(/\.+$/, '');
-  const forms = [stripped, withoutPeriod, stripped.toLowerCase(), withoutPeriod.toLowerCase()];
+  const ordered = withoutPeriod.includes('.') ? [stripped, withoutPeriod] : [withoutPeriod, stripped];
+  const forms = [...ordered, ...ordered.map((form) => form.toLowerCase())];
   if (/.'s$/i.test(withoutPeriod)) {
     const base = withoutPeriod.slice(0, -2);
     forms.push(base, base.toLowerCase());

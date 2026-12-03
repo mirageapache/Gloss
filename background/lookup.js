@@ -1,6 +1,7 @@
-// 處理一次 Lookup。階段 1 不分類，所有 Lookup 都直接翻譯；
-// Word / Phrase / Passage 的分類與字典查詢在階段 2 加入。
+// 處理一次 Lookup：分類（dev_plan.md 4.2）→ Word 與 Phrase 先查 ECDICT → 查不到或是 Passage 就翻譯。
 
+import { classifyLookup } from './classify.js';
+import { lookupDictionary } from './dictionary.js';
 import { translateToTaiwanChinese } from './translation/index.js';
 
 export const PASSAGE_CHAR_LIMIT = 3000;
@@ -31,23 +32,41 @@ export function truncatePassage(text) {
 }
 
 // lookup 訊息的回應：
-//   成功 { ok: true, translation: { text, source, truncated } }
-//   失敗 { ok: false, error }，error 是下列之一：
+//   查到字典 { ok: true, dictionary: { query, entries, guessed } }（欄位見 dictionary.js 的 findEntries）
+//   翻譯     { ok: true, translation: { text, source, truncated }, dictionaryNotReady? }
+//            dictionaryNotReady：Word 或 Phrase 因為詞庫還沒匯入完成而改用翻譯，彈窗要註明
+//   失敗     { ok: false, error }，error 是下列之一：
 //     'no-english'          選取文字不含英文字母
 //     'translation-failed'  Translation Source 失敗
 //     'excluded'            來源是 Excluded Site（由 service-worker.js 在呼叫這裡之前回應）
 //     'internal'            未預期的錯誤（同上，由 service-worker.js 回應）
 // content script 對 'no-english' 與 'excluded' 完全沒有反應。
-export async function handleLookup(message) {
+// dependencies 只給測試替換用。
+export async function handleLookup(message, dependencies = { lookupDictionary }) {
   const selection = normalizeSelection(message.text);
   if (!hasEnglishLetter(selection)) {
     return { ok: false, error: 'no-english' };
   }
 
+  let dictionaryNotReady = false;
+  const kind = classifyLookup(selection);
+  if (kind !== 'passage') {
+    // 讀不到詞庫不算失敗，改用翻譯。
+    const result = await dependencies.lookupDictionary(selection, kind).catch((error) => {
+      console.warn('[Gloss] 查詢詞庫失敗', error);
+      return { status: 'error' };
+    });
+    if (result.status === 'found') {
+      const { query, entries, guessed } = result;
+      return { ok: true, dictionary: { query, entries, guessed } };
+    }
+    dictionaryNotReady = result.status === 'not-ready';
+  }
+
   const { text, truncated } = truncatePassage(selection);
   try {
     const translation = await translateToTaiwanChinese(text);
-    return { ok: true, translation: { ...translation, truncated } };
+    return { ok: true, translation: { ...translation, truncated }, ...(dictionaryNotReady && { dictionaryNotReady }) };
   } catch (error) {
     console.warn('[Gloss] 翻譯失敗', error);
     return { ok: false, error: 'translation-failed' };

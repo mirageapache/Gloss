@@ -1,7 +1,7 @@
 import { launch, startServer, sw, check, done, sleep, shot } from './lib.mjs';
 import { popupState, visible, textOf, wordPoint, altDoubleClick } from './helpers.mjs';
 const { srv, port } = await startServer();
-const { browser } = await launch();
+const { browser } = await launch({ dictionary: 'skip' }); // 單字走翻譯：測的是譯文的外觀
 const capture = async (page, name, box) => {
   const pad = 40;
   const clip = box ? { x: Math.max(0, box[0] - pad), y: Math.max(0, box[1] - pad - 40), width: box[2] - box[0] + pad * 2, height: box[5] - box[1] + pad * 2 + 40 } : undefined;
@@ -20,7 +20,7 @@ try {
 
   console.log('light / dark');
   await trig('#p1', 'prescribed');
-  let p = await waitText(page, (t) => /[一-鿿]/.test(t) && !t.includes('翻譯中'));
+  let p = await waitText(page, (t) => /[一-鿿]/.test(t) && !t.includes('查詢中'));
   check('translation shows source label', p && textOf(p).includes('Google 翻譯'), p && textOf(p));
   await capture(page, 'light', p.box.border);
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'dark' }]);
@@ -76,7 +76,7 @@ try {
   await trig('#p1', 'antibiotics');
   await sleep(700);
   p = visible(await popupState(page))[0];
-  check('slow response shows 翻譯中…', p && textOf(p) === '翻譯中…', p && textOf(p));
+  check('slow response shows 查詢中…', p && textOf(p) === '查詢中…', p && textOf(p));
   if (p) await capture(page, 'loading', p.box.border);
   p = await waitText(page, (t) => t.includes('Google'), 80);
   check('then the translation replaces it', !!p);
@@ -94,7 +94,7 @@ try {
   await page.mouse.click(5, 5); // 不關 dialog（點 backdrop 不會關）
   const dc = await wordPoint(page, '#dp', 'hypertension');
   await altDoubleClick(page, dc.x, dc.y);
-  p = await waitText(page, (t) => /[一-鿿]/.test(t) && !t.includes('翻譯中'), 80);
+  p = await waitText(page, (t) => /[一-鿿]/.test(t) && !t.includes('查詢中'), 80);
   check('popup shown while a modal dialog is open', !!p, p && textOf(p));
   if (p) {
     const cx = (p.box.border[0] + p.box.border[2]) / 2, cy = (p.box.border[1] + p.box.border[5]) / 2;

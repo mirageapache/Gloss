@@ -89,7 +89,63 @@ test('handleLookup：超過上限時只送出前 3,000 字並標記 truncated', 
   assert.equal(calls[0].options.body.get('q').length, PASSAGE_CHAR_LIMIT);
 });
 
+// 字典查詢的替身：記錄被查詢的文字與種類，回傳固定的結果。
+function stubDictionary(result) {
+  const calls = [];
+  const lookupDictionary = async (selection, kind) => {
+    calls.push({ selection, kind });
+    if (result instanceof Error) throw result;
+    return result;
+  };
+  return { calls, dependencies: { lookupDictionary } };
+}
+
 test('handleLookup：翻譯來源失敗時回報 translation-failed', async () => {
   stubFetch(() => new Response('<html>captcha</html>'));
-  assert.deepEqual(await handleLookup({ text: 'hello' }), { ok: false, error: 'translation-failed' });
+  const { dependencies } = stubDictionary({ status: 'not-found' });
+  assert.deepEqual(await handleLookup({ text: 'hello' }, dependencies), { ok: false, error: 'translation-failed' });
+});
+
+test('handleLookup：Word 查到詞庫就回應字典結果，不翻譯', async () => {
+  const fetchCalls = stubFetch(() => new Response(googleBody('不該翻譯')));
+  const entries = [{ word: 'leave', phonetic: 'li:v', senses: [{ pos: 'v.', text: '離開' }], inflections: ['left'] }];
+  const { calls, dependencies } = stubDictionary({ status: 'found', query: 'leaves', entries, guessed: false });
+  const response = await handleLookup({ text: ' leaves\n' }, dependencies);
+  assert.deepEqual(response, { ok: true, dictionary: { query: 'leaves', entries, guessed: false } });
+  assert.deepEqual(calls, [{ selection: 'leaves', kind: 'word' }]);
+  assert.equal(fetchCalls.length, 0);
+});
+
+test('handleLookup：Phrase 也先查詞庫', async () => {
+  stubFetch(() => new Response(googleBody('起飛')));
+  const { calls, dependencies } = stubDictionary({ status: 'not-found' });
+  const response = await handleLookup({ text: 'take  off' }, dependencies);
+  assert.deepEqual(calls, [{ selection: 'take off', kind: 'phrase' }]);
+  assert.deepEqual(response, { ok: true, translation: { text: '起飛', source: 'google', truncated: false } });
+});
+
+test('handleLookup：詞庫還沒匯入完成時翻譯，並標記 dictionaryNotReady', async () => {
+  stubFetch(() => new Response(googleBody('處方')));
+  const { dependencies } = stubDictionary({ status: 'not-ready' });
+  const response = await handleLookup({ text: 'prescribed' }, dependencies);
+  assert.deepEqual(response, {
+    ok: true,
+    translation: { text: '處方', source: 'google', truncated: false },
+    dictionaryNotReady: true,
+  });
+});
+
+test('handleLookup：讀取詞庫失敗時改用翻譯', async () => {
+  stubFetch(() => new Response(googleBody('你好')));
+  const { dependencies } = stubDictionary(new Error('IndexedDB 壞了'));
+  const response = await handleLookup({ text: 'hello' }, dependencies);
+  assert.deepEqual(response, { ok: true, translation: { text: '你好', source: 'google', truncated: false } });
+});
+
+test('handleLookup：Passage 不查詞庫', async () => {
+  stubFetch(() => new Response(googleBody('譯文')));
+  const { calls, dependencies } = stubDictionary({ status: 'found', query: 'x', entries: [], guessed: false });
+  const response = await handleLookup({ text: 'one two three four five' }, dependencies);
+  assert.equal(calls.length, 0);
+  assert.equal(response.translation.text, '譯文');
 });

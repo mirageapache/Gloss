@@ -15,6 +15,7 @@ const SUITES = [
   'popup-ui',
   'options-page',
   'dictionary-import',
+  'dictionary-lookup',
   'cold-start',
 ];
 

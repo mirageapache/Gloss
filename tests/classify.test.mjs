@@ -36,14 +36,21 @@ test('classifyLookup：換行、不間斷空格與零寬空格經過 normalizeSe
   assert.equal(classify('take\u200Boff'), 'word');
 });
 
-test('dictionaryQueryForms：去掉外層的引號、括號與標點，依序嘗試原樣、去掉結尾句點、轉小寫', () => {
-  assert.deepEqual(dictionaryQueryForms('Antibiotics.'), ['Antibiotics.', 'Antibiotics', 'antibiotics.', 'antibiotics']);
+test('dictionaryQueryForms：去掉外層的引號、括號與標點，依序嘗試去掉結尾句點、原樣、轉小寫', () => {
+  assert.deepEqual(dictionaryQueryForms('Antibiotics.'), ['Antibiotics', 'Antibiotics.', 'antibiotics', 'antibiotics.']);
   assert.deepEqual(dictionaryQueryForms('"prescribed,"'), ['prescribed']);
   assert.deepEqual(dictionaryQueryForms('(see)'), ['see']);
-  assert.deepEqual(dictionaryQueryForms('word.)'), ['word.', 'word']);
-  assert.deepEqual(dictionaryQueryForms('word...'), ['word...', 'word']);
+  assert.deepEqual(dictionaryQueryForms('word.)'), ['word', 'word.']);
+  assert.deepEqual(dictionaryQueryForms('word...'), ['word', 'word...']);
   assert.deepEqual(dictionaryQueryForms('word…'), ['word']);
   assert.deepEqual(dictionaryQueryForms('¿Qué?'), ['Qué', 'qué']);
+  assert.deepEqual(dictionaryQueryForms('— hello —'), ['hello']);
+  assert.deepEqual(dictionaryQueryForms('( see )'), ['see']);
+});
+
+test('dictionaryQueryForms：句尾的句點先去掉，不會先查到 in.、No. 這類縮寫', () => {
+  assert.deepEqual(dictionaryQueryForms('in.'), ['in', 'in.']);
+  assert.deepEqual(dictionaryQueryForms('No.'), ['No', 'No.', 'no', 'no.']);
 });
 
 test('dictionaryQueryForms：縮寫保留句點', () => {
@@ -70,7 +77,7 @@ test('dictionaryQueryForms：撇號統一成直撇號，所有格另外嘗試去
 
 test('dictionaryQueryForms：Phrase 也去掉外層的標點', () => {
   assert.deepEqual(dictionaryQueryForms('“take off,”'), ['take off']);
-  assert.deepEqual(dictionaryQueryForms('Take Off.'), ['Take Off.', 'Take Off', 'take off.', 'take off']);
+  assert.deepEqual(dictionaryQueryForms('Take Off.'), ['Take Off', 'Take Off.', 'take off', 'take off.']);
 });
 
 test('dictionaryQueryForms：沒有字母或數字時回傳空陣列', () => {

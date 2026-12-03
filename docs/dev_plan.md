@@ -87,7 +87,8 @@ gloss/
 │   ├── excluded.js            # Excluded Site 清單正規化、比對、轉成 excludeMatches
 │   ├── classify.js            # Lookup 分類：Word / Phrase / Passage
 │   ├── dictionary.js          # ECDICT 查詢、Free Dictionary API
-│   ├── lemmatizer.js          # 詞形還原（候選 Lemma）
+│   ├── ecdict-db.js           # ECDICT 的 IndexedDB（Options 頁面匯入、service worker 查詢共用）
+│   ├── lemmatizer.js          # 詞形還原的備援：字尾規則（見 4.3、ADR 0005）
 │   ├── translation/
 │   │   ├── index.js           # 翻譯來源清單與依序備援
 │   │   ├── google-gtx.js      # Google 非官方端點
@@ -96,8 +97,7 @@ gloss/
 │   ├── tw-usage.js            # 台灣用語轉換：依對照表做最長比對替換（見 3.3）
 │   ├── ai-explain.js          # AI 依上下文解釋（Claude）
 │   ├── notes-outbox.js        # Pending Note 暫存與送出
-│   ├── cache.js               # 查詢快取
-│   └── vendor/                # compromise（放進 repo，不從網路載入）
+│   └── cache.js               # 查詢快取
 ├── shared/
 │   └── anchor-tokens.js       # 設計 token（取自 Anchor UI；小視窗與 Options 共用，見 ADR 0003）
 ├── content/
@@ -129,7 +129,7 @@ gloss/
 
 本專案**不使用打包工具**，因此：
 
-- MV3 不能載入遠端程式碼，PDF.js 與 `compromise` 都直接放進 repo。
+- MV3 不能載入遠端程式碼，PDF.js 直接放進 repo。
 - Background 是 ES module（`"type": "module"`），可以用 `import`。但不要用 `import … with { type: 'json' }` 匯入 JSON：service worker 閒置被回收後會重新啟動失敗，所有訊息都收不到。擴充套件內的資料檔一律在第一次用到時用 `fetch` 讀取。
 - Content script 不能是 ES module：`shared/anchor-tokens.js`、`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依這個順序列在 `js` 陣列裡，共用同一個全域範圍。
 
@@ -260,7 +260,7 @@ gloss/
 Word 的細節：
 
 - 一個字可以包含內部的撇號、連字號、句點與數字，所以 `don't`、`well-being`、`e.g.`、`COVID-19` 都是 Word。
-- 查字典前先去掉前後的引號、括號、逗號等標點，再依序嘗試：**原樣 → 去掉結尾句點 → 全部轉小寫**（處理句尾的字與句首大寫的字），所有格（`doctor's`）最後再試去掉 `'s`。`C++`、`.NET`、`-ing` 這類字本身的符號保留；彎引號的撇號換成直撇號。Phrase 整串查 ECDICT 時也用同樣的寫法。都查不到才進入詞形還原與翻譯。
+- 查字典前先去掉前後的引號、括號、逗號等標點，再依序嘗試：**去掉結尾句點 → 原樣 → 全部轉小寫**（處理句尾的字與句首大寫的字；結尾的句點多半是句號，先去掉，句尾的 `in.`、`No.` 才不會查到「英寸」、「號碼」這類縮寫詞條；`e.g.`、`U.S.` 這類字中間也有句點的縮寫則先試原樣），所有格（`doctor's`）最後再試去掉 `'s`。`C++`、`.NET`、`-ing` 這類字本身的符號保留；彎引號的撇號換成直撇號。Phrase 整串查 ECDICT 時也用同樣的寫法。都查不到才進入詞形還原與翻譯。
 
 ### 4.3 詞形還原（Lemma）
 
@@ -270,7 +270,7 @@ Word 的細節：
 - **在建置時算好**：`build-ecdict.py` 把每個字的候選（已排序、最多 2 個）寫進 `lemmas.json`，key 是小寫的字，比對不分大小寫（`polished` 的候選是只有大寫詞條的 `Polish`）。不在表裡的字，候選就是它自己。判斷原形時不算指回自己的變化形（`prescribed` 的 `d:prescribed`）。
 - `lemma.en.txt` 只用來補 ECDICT 沒有標出原形的字；字本身在 ECDICT 是原形時不採用，否則會出現 `they → it`、`princess → princes` 這類錯誤的候選。
 - 不硬選一個；要判斷語境中是哪一個意思，交給 AI 解釋。每個候選在彈窗裡是獨立的詞條，各有自己的「列入筆記」按鈕（見第 6 節）。
-- 反查表查不到時，用 `compromise` 函式庫備援；還是查不到就直接查原字，最後退回翻譯。
+- 反查表裡沒有的字，先查原字；原字也查不到，才用字尾規則（`-s`、`-es`、`-ies` → `-y`、`-ed`、`-d`、`-ing`、重複子音）猜原形，只採用 ECDICT 裡有的原形，彈窗註明「依字尾推測的原形」；都查不到就退回翻譯。不用 `compromise`：service worker 啟動時就得載入它，實測多救回的字和字尾規則差不多（見 ADR 0005）。
 
 ### 4.4 Word 彈窗分段顯示
 
@@ -354,11 +354,11 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
   - [x] 輸出分片與 `index.json`，並印出實測大小（超過約 60 MB 再討論是否篩選）
   - [x] 附上 ECDICT 的 MIT 授權聲明（見 ADR 0004）
 - [x] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
-- [ ] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
-- [ ] Phrase 先整串查 ECDICT，查不到再翻譯
+- [x] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
+- [x] Phrase 先整串查 ECDICT，查不到再翻譯
 - [ ] Word 彈窗分段顯示：`lookup` 回應先顯示 ECDICT，`enrich` 回應後補 Free Dictionary（見 4.4）
 - [ ] 發音：優先播放音檔，沒有音檔或播放失敗時改用 `speechSynthesis`
-- [ ] 查無資料時退回翻譯
+- [x] 查無資料時退回翻譯
 
 **小視窗呈現範例**：
 
@@ -498,7 +498,7 @@ v. 開處方；規定，指定
 | 修飾鍵衝突 | macOS 上 Ctrl + 點擊等於右鍵；各修飾鍵點連結都有預設行為；Shift、Cmd 另有副作用 | macOS 不提供 Ctrl；按住修飾鍵時攔截連結的預設行為；Options 註明副作用，預設用 Alt／Option |
 | 重複註冊 content script | 動態註冊會跨工作階段保留，重複註冊同一個 ID 會出錯 | 只在安裝與清單變更時處理；先查詢，已存在就更新 |
 | 分段回傳 | 一個訊息只能回應一次；連續查詢時舊回應可能蓋掉新結果 | `lookup` 與 `enrich` 兩個訊息；用 requestId 丟棄過期的回應 |
-| 詞形變化 | 變化形查不到字典 | 詞形反查表 → `compromise` → 原字 → 翻譯 |
+| 詞形變化 | 變化形查不到字典 | 詞形反查表 → 原字 → 字尾規則 → 翻譯 |
 | 一字多個原形 | `leaves`、`saw` 等無法在沒有語境下判斷 | 列出最多 2 個候選（依詞頻排序），各自可收錄；需要時交給 AI 解釋 |
 | 簡繁體與台灣用語 | ECDICT 是簡體中文；翻譯 API 指定繁體也會出現大陸用語；OpenCC `s2twp` 的用語詞庫會把醫學與一般用語改錯（`局部麻醉` → `區域性麻醉`） | ECDICT 建置時用 `s2tw` 只轉字形；ECDICT 與譯文都套用人工挑選的台灣用語對照表（見 3.3） |
 | 詞庫體積與匯入 | 不依詞頻篩選，體積較大；service worker 可能在匯入途中被回收 | 刪減欄位、分片、存 IndexedDB、`unlimitedStorage`；在 Options 頁面分批匯入並可續傳 |
@@ -587,4 +587,3 @@ v. 開處方；規定，指定
 - PDF.js：https://mozilla.github.io/pdf.js/
 - Merriam-Webster Developer Center：https://dictionaryapi.com
 - Datamuse API：https://www.datamuse.com/api
-- compromise（NLP 函式庫）：https://github.com/spencermountain/compromise

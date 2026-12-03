@@ -84,6 +84,46 @@ const GlossPopup = (() => {
       text-wrap: pretty;
     }
 
+    /* 字典詞條（ECDICT）。有 2 個候選 Lemma 時上下排列，用分隔線隔開。 */
+    .entry + .entry {
+      margin-top: var(--space-ms);
+      padding-top: var(--space-ms);
+      border-top: 1px solid var(--color-border);
+    }
+    .headword {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 var(--space-sm);
+    }
+    .word {
+      font-weight: var(--weight-semibold);
+      overflow-wrap: anywhere;
+    }
+    .phonetic {
+      color: var(--color-text-secondary);
+      font-size: var(--text-sm);
+    }
+    .senses {
+      margin: var(--space-xs) 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .senses li {
+      overflow-wrap: anywhere;
+    }
+    .pos {
+      margin-right: var(--space-xs);
+      color: var(--color-brand-text);
+      font-weight: var(--weight-medium);
+    }
+    .inflections {
+      margin-top: var(--space-xs);
+      color: var(--color-text-secondary);
+      font-size: var(--text-sm);
+      overflow-wrap: anywhere;
+    }
+
     .meta {
       display: flex;
       flex-wrap: wrap;
@@ -175,6 +215,9 @@ const GlossPopup = (() => {
     panel.popover = 'manual';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', 'Gloss');
+    // 內容以繁體中文為主（英文的部分另外標 lang="en"）。不設的話會沿用網頁的語言，
+    // 螢幕報讀器會用英文念中文，日文網頁上的中文也會顯示成日文字形。
+    panel.lang = 'zh-Hant-TW';
 
     shadow.append(panel);
     document.documentElement.append(host);
@@ -184,6 +227,38 @@ const GlossPopup = (() => {
     const node = document.createElement('div');
     node.className = className;
     node.textContent = text;
+    return node;
+  }
+
+  // 英文的部分標上 lang，螢幕報讀器才會用英文發音。
+  function english(className, text) {
+    const node = document.createElement('span');
+    node.className = className;
+    node.lang = 'en';
+    node.textContent = text;
+    return node;
+  }
+
+  // entry: { word, phonetic, senses: [{ pos, text }], inflections }
+  function entryBlock(entry) {
+    const node = block('entry', '');
+    const headword = block('headword', '');
+    headword.append(english('word', entry.word));
+    if (entry.phonetic) headword.append(english('phonetic', `/${entry.phonetic}/`));
+    const senses = document.createElement('ul');
+    senses.className = 'senses';
+    for (const sense of entry.senses) {
+      const item = document.createElement('li');
+      if (sense.pos) item.append(english('pos', sense.pos));
+      item.append(sense.text);
+      senses.append(item);
+    }
+    node.append(headword, senses);
+    if (entry.inflections.length > 0) {
+      const inflections = block('inflections', '變化：');
+      inflections.append(english('', entry.inflections.join(' / ')));
+      node.append(inflections);
+    }
     return node;
   }
 
@@ -275,7 +350,7 @@ const GlossPopup = (() => {
   }
 
   return {
-    // 回應比較慢時才顯示，避免一般情況下閃一下。
+    // 回應比較慢時才顯示，避免一般情況下閃一下。Word 查詞庫、Passage 翻譯都用同一個字樣。
     showLoading(anchor) {
       const status = document.createElement('div');
       status.className = 'status loading';
@@ -283,18 +358,38 @@ const GlossPopup = (() => {
       const spinner = document.createElement('progress');
       spinner.className = 'spinner';
       spinner.setAttribute('aria-hidden', 'true'); // 旁邊的文字已經說明狀態，不重複朗讀
-      status.append(spinner, '翻譯中…');
+      status.append(spinner, '查詢中…');
       show(anchor, [status]);
     },
 
     // translation: { text, source, truncated }
-    showTranslation(anchor, translation) {
+    // dictionaryNotReady：Word 或 Phrase 因為詞庫還沒匯入完成而改用翻譯。
+    showTranslation(anchor, translation, { dictionaryNotReady = false } = {}) {
       const meta = block('meta', '');
       meta.append(block('source', SOURCE_LABELS[translation.source] ?? translation.source));
       if (translation.truncated) {
         meta.append(block('note', '僅翻譯前 3,000 字'));
       }
+      if (dictionaryNotReady) {
+        meta.append(block('note', '詞庫尚未匯入完成'));
+      }
       show(anchor, [block('translation', translation.text), meta]);
+    },
+
+    // dictionary: { query, entries, guessed }（見 background/dictionary.js 的 findEntries）
+    showDictionary(anchor, dictionary) {
+      const meta = block('meta', '');
+      meta.append(block('source', 'ECDICT'));
+      const lemmatized = dictionary.entries.some((entry) => entry.word.toLowerCase() !== dictionary.query.toLowerCase());
+      if (lemmatized) {
+        const query = block('note', '查詢：');
+        query.append(english('', dictionary.query));
+        meta.append(query);
+      }
+      if (dictionary.guessed) {
+        meta.append(block('note', '依字尾推測的原形'));
+      }
+      show(anchor, [...dictionary.entries.map(entryBlock), meta]);
     },
 
     showError(anchor, message) {

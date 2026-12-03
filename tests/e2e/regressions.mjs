@@ -1,7 +1,7 @@
 import { launch, startServer, sw, check, done, sleep } from './lib.mjs';
 import { popupState, visible, wordPoint, altDoubleClick } from './helpers.mjs';
 const { srv, port } = await startServer();
-const { browser } = await launch();
+const { browser } = await launch({ dictionary: 'skip' }); // 用送給 Google 的請求數確認 Lookup 次數：單字一定要走翻譯
 try {
   const worker = await sw(browser);
   await sleep(1000);
