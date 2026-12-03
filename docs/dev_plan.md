@@ -522,30 +522,30 @@ v. 開處方；規定，指定
 
 ## 9. 測試清單
 
-- [ ] 一般新聞網站（如 BBC、NYTimes）
-- [ ] 學術或醫學網站（如 PubMed、NEJM）
-- [ ] 樣式複雜的網站（如 GitHub、Medium）
-- [ ] 含 iframe 的頁面
-- [ ] **Trigger**：沒按修飾鍵的選取不觸發；雙擊只觸發一次；按住 Option 雙擊連結文字不會下載、不會跳頁
+- [ ] 一般新聞網站（如 BBC、NYTimes）（階段 1 翻譯已驗證）
+- [ ] 學術或醫學網站（如 PubMed、NEJM）（階段 1 翻譯已驗證）
+- [ ] 樣式複雜的網站（如 GitHub、Medium）（階段 1 翻譯已驗證）
+- [ ] 含 iframe 的頁面（階段 1 翻譯已驗證）
+- [x] **Trigger**：沒按修飾鍵的選取不觸發；雙擊只觸發一次；按住 Option 雙擊連結文字不會下載、不會跳頁
 - [ ] **Trigger 設定**：切換成 Shift、Cmd、無，以及只勾選雙擊或只勾選拖曳；修飾鍵為「無」時，輸入框裡的選取不觸發
 - [ ] 右鍵選單與快捷鍵
 - [ ] **Excluded Site**：
-  - [ ] 網域本身、子網域、IP 位址都完全沒有反應
-  - [ ] 把已經開著的分頁的網站加進清單，不重新整理也立即失效
+  - [x] 網域本身、子網域、IP 位址都完全沒有反應
+  - [x] 把已經開著的分頁的網站加進清單，不重新整理也立即失效
   - [ ] 在 Excluded Site 上用右鍵選單與快捷鍵，不會送出任何請求（用開發人員工具的 Network 面板確認）
   - [ ] Excluded Site 上的 PDF 無法用內建檢視器查詢
-- [ ] 重新啟動瀏覽器、重新載入擴充套件後，content script 仍正常注入且沒有重複註冊的錯誤
-- [ ] 不含英文字母的選取（純中文、純數字）不產生 Lookup
+- [x] 重新啟動瀏覽器、重新載入擴充套件後，content script 仍正常注入且沒有重複註冊的錯誤
+- [x] 不含英文字母的選取（純中文、純數字）不產生 Lookup
 - [ ] 變化形單字：`ran`、`children`、`better`、`studies`
 - [ ] 多個候選原形：`leaves`、`saw`；兩個詞條各自收錄時，Note 的 `lemma` 不同
 - [ ] 片語與縮寫：`take off`、`don't`、`e.g.`、`well-being`、`COVID-19`
 - [ ] 句首大寫的字（例如句首的 `Prescribed`）與句尾帶句點的字
 - [ ] 同一個字在同一段出現兩次，分別查詢時 Context 是各自的那一句
-- [ ] 連續快速查兩個字，彈窗顯示的是第二個字的結果
+- [x] 連續快速查兩個字，彈窗顯示的是第二個字的結果
 - [ ] 專有名詞與醫學術語：`hypertension`、`metformin`
-- [ ] 中文輸出皆為繁體台灣用語（例如「軟體」而非「软件」或「軟件」）：查 `software`、`video`、`aspirin` 的字典釋義，以及翻譯 "The server stores user information in memory."
-- [ ] 台灣用語轉換不改錯：翻譯 "The surgery was performed under local anesthesia."、"Exercise improves blood circulation."、"The study followed the standard surgical procedure."，譯文保留「局部麻醉」、「血液循環」、「手術程序」；查 `procedure`、`circulation`、`document` 的字典釋義保留「程序」、「循環」、「文件」
-- [ ] 長段落選取：超過 3,000 字元時截斷並顯示提示
+- [ ] 中文輸出皆為繁體台灣用語（例如「軟體」而非「软件」或「軟件」）：查 `software`、`video`、`aspirin` 的字典釋義，以及翻譯 "The server stores user information in memory."（階段 1 翻譯部分已驗證）
+- [ ] 台灣用語轉換不改錯：翻譯 "The surgery was performed under local anesthesia."、"Exercise improves blood circulation."、"The study followed the standard surgical procedure."，譯文保留「局部麻醉」、「血液循環」、「手術程序」；查 `procedure`、`circulation`、`document` 的字典釋義保留「程序」、「循環」、「文件」（階段 1 翻譯部分已驗證）
+- [x] 長段落選取：超過 3,000 字元時截斷並顯示提示
 - [ ] 翻譯備援：讓 Google 端點失敗時，自動改用 DeepL 並標示來源
 - [ ] 斷網時：ECDICT 仍可離線查詢；Free Dictionary 區塊安靜省略
 - [ ] 詞庫匯入：匯入途中關掉 Options 頁面，再開啟時從中斷處繼續；匯入完成前查單字會退回翻譯
