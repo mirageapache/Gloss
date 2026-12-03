@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isExcludedUrl,
   normalizeExcludedSite,
+  isIpv4,
   parseExcludedSites,
   toExcludeMatches,
 } from '../background/excluded.js';
@@ -37,12 +38,29 @@ test('normalizeExcludedSite 拒絕無法辨識的輸入', () => {
   }
 });
 
-test('parseExcludedSites 略過空行、去除重複、回報無效的行', () => {
+test('parseExcludedSites 以空白、換行或逗號分隔，去除重複並回報無效的片段', () => {
   const { sites, invalid } = parseExcludedSites(
-    'example.org\r\n\n  https://example.org/a \nbad domain\n10.1.2.3\n',
+    'example.org\r\n\n  https://example.org/a , 10.1.2.3，a.example.org、b.org；exa*mple.org;c.org\tbad!',
   );
-  assert.deepEqual(sites, ['example.org', '10.1.2.3']);
-  assert.deepEqual(invalid, ['bad domain']);
+  assert.deepEqual(sites, ['example.org', '10.1.2.3', 'a.example.org', 'b.org', 'c.org']);
+  assert.deepEqual(invalid, ['exa*mple.org', 'bad!']);
+});
+
+test('parseExcludedSites 不切開網址路徑與查詢字串裡的逗號、分號', () => {
+  for (const input of ['https://a.org/p?a=1&b=2,3', 'https://a.org/x;b.com', 'https://a.org/search?q=x,y=z']) {
+    assert.deepEqual(parseExcludedSites(input), { sites: ['a.org'], invalid: [] }, input);
+  }
+  assert.deepEqual(parseExcludedSites('a.org,https://b.org/x,y;c.org/p'), { sites: ['a.org', 'b.org'], invalid: [] });
+  assert.deepEqual(parseExcludedSites('a.org;b.org,,c.org'), { sites: ['a.org', 'b.org', 'c.org'], invalid: [] });
+});
+
+test('parseExcludedSites 對空白輸入回傳空清單', () => {
+  assert.deepEqual(parseExcludedSites('  ,， \n'), { sites: [], invalid: [] });
+});
+
+test('isIpv4 區分 IP 位址與網域', () => {
+  assert.equal(isIpv4('10.1.2.3'), true);
+  assert.equal(isIpv4('example.org'), false);
 });
 
 test('isExcludedUrl 比對網域本身與所有子網域', () => {

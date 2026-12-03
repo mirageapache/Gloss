@@ -6,7 +6,8 @@ export const EXCLUDED_SITES_KEY = 'excludedSites';
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const DOMAIN = /^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*$/;
 
-function isIpv4(host) {
+// 也匯出給 Options 頁面，標示清單裡每一筆是網域還是 IP 位址。
+export function isIpv4(host) {
   return IPV4.test(host);
 }
 
@@ -35,15 +36,30 @@ export function normalizeExcludedSite(input) {
   return isIpv4(hostname) || DOMAIN.test(hostname) ? hostname : null;
 }
 
-// 解析 Options 頁面的多行輸入。回傳正規化且不重複的清單，以及無法辨識的原始行。
+// 把輸入框的內容切成一筆一筆：空白、換行與全形的，、；一律是分隔符號；
+// 半形的 , 與 ; 只在網址的路徑、查詢字串之前才算，網址後段（a.org/p?a=1,2）裡的逗號不切開。
+function splitEntries(text) {
+  return String(text)
+    .split(/[\s，、；]+/)
+    .flatMap((token) => {
+      const end = token.search(/[\/?#]/);
+      if (end === -1) return token.split(/[,;]+/);
+      const parts = token.slice(0, end).split(/[,;]+/);
+      parts[parts.length - 1] += token.slice(end);
+      return parts;
+    });
+}
+
+// 解析 Options 頁面輸入框的內容，一次可以輸入多筆（分隔方式見 splitEntries）。
+// 回傳正規化且不重複的清單，以及無法辨識的原始片段。
 export function parseExcludedSites(text) {
   const sites = [];
   const invalid = [];
-  for (const line of String(text).split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const site = normalizeExcludedSite(line);
+  for (const entry of splitEntries(text)) {
+    if (!entry) continue;
+    const site = normalizeExcludedSite(entry);
     if (site === null) {
-      invalid.push(line.trim());
+      invalid.push(entry);
     } else if (!sites.includes(site)) {
       sites.push(site);
     }

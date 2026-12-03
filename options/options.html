@@ -9,7 +9,7 @@
   <script src="../shared/anchor-tokens.js"></script>
   <script src="apply-tokens.js"></script>
   <style>
-    /* 外觀比照 Anchor UI 的 card、input、primary 按鈕與雙層焦點環 */
+    /* 外觀比照 Anchor UI 的 card、input、primary／ghost 按鈕、icon-button 與雙層焦點環 */
     :root { accent-color: var(--color-brand-600); }
 
     *, *::before, *::after { box-sizing: border-box; }
@@ -77,24 +77,26 @@
       font-weight: var(--weight-bold);
       line-height: var(--leading-tight);
     }
-    .card h2 label { cursor: pointer; }
     .card h2 small {
       margin-left: var(--space-sm);
       color: var(--color-text-muted);
       font-size: var(--text-xs);
       font-weight: var(--weight-medium);
     }
-    .description { margin: 0 0 var(--space-ms); color: var(--color-text-secondary); font-size: var(--text-sm); }
+    .description { margin: 0 0 var(--space-md); color: var(--color-text-secondary); font-size: var(--text-sm); }
 
-    /* Anchor UI 的 input（多行） */
-    textarea {
-      display: block;
-      width: 100%;
-      field-sizing: content;
-      min-height: calc(6lh + 26px);
-      max-height: calc(20lh + 26px);
+    /* 新增列：Anchor UI 的 input（單行）＋ primary 按鈕 */
+    .add-row {
+      display: flex;
+      gap: var(--space-sm);
       margin: 0;
-      padding: 12px 14px;
+    }
+    .add-row input {
+      flex: 1;
+      min-width: 0;
+      min-height: 40px;
+      margin: 0;
+      padding: 0 14px;
       border: 1px solid var(--color-border);
       border-radius: var(--radius-md);
       background: var(--color-base);
@@ -102,26 +104,109 @@
       font-family: var(--font-mono);
       font-size: var(--text-sm);
       line-height: var(--leading-normal);
-      resize: vertical;
       transition: border-color var(--transition-base), box-shadow var(--transition-base);
     }
-    textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
-    textarea:focus,
-    textarea:focus-visible {
+    .add-row input::placeholder { color: var(--color-text-muted); opacity: 1; font-family: var(--font-ui); }
+    .add-row input:focus,
+    .add-row input:focus-visible {
       /* 透明外框：強制色彩模式會移除 box-shadow，這時改顯示系統顏色的外框 */
       outline: 2px solid transparent;
       outline-offset: 0;
       border-color: var(--color-brand-600);
       box-shadow: 0 0 0 3px var(--color-brand-dim);
     }
-    textarea[aria-invalid="true"] { border-color: var(--color-danger); }
-    textarea[aria-invalid="true"]:focus {
+    .add-row input[aria-invalid="true"] { border-color: var(--color-danger); }
+    .add-row input[aria-invalid="true"]:focus {
       border-color: var(--color-danger);
       box-shadow: 0 0 0 3px var(--color-danger-dim);
     }
 
+    .field-error {
+      margin: var(--space-sm) 0 0;
+      color: var(--color-danger-text);
+      font-size: var(--text-sm);
+      overflow-wrap: anywhere;
+    }
+    .field-error:empty { margin: 0; }
+    .hint { margin: var(--space-sm) 0 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+
+    /* 清單 */
+    .list-heading {
+      margin: var(--space-lg) 0 var(--space-sm);
+      color: var(--color-text-secondary);
+      font-size: var(--text-sm);
+      font-weight: var(--weight-semibold);
+      line-height: var(--leading-tight);
+    }
+    .site-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+    }
+    .site-list[hidden] { display: none; }
+    .site-list li {
+      display: flex;
+      align-items: center;
+      gap: var(--space-ms);
+      min-height: 48px;
+      padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
+    }
+    .site-list li + li { border-top: 1px solid var(--color-border); }
+    .site-list .site {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      overflow-wrap: anywhere;
+    }
+    .site-list .kind {
+      flex: none;
+      color: var(--color-text-muted);
+      font-size: var(--text-xs);
+    }
+    .empty {
+      margin: 0;
+      padding: var(--space-md);
+      border: 1px dashed var(--color-border);
+      border-radius: var(--radius-md);
+      color: var(--color-text-muted);
+      font-size: var(--text-sm);
+      text-align: center;
+    }
+
+    /* Anchor UI 的 icon-button（ghost 變體，移除用 danger 色） */
+    .remove {
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      margin: 0;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      transition:
+        background-color var(--transition-base),
+        border-color var(--transition-base),
+        color var(--transition-base),
+        transform var(--transition-fast);
+    }
+    .remove svg { width: 16px; height: 16px; pointer-events: none; }
+    .remove:hover {
+      border-color: var(--color-danger-border);
+      background: var(--color-danger-dim);
+      color: var(--color-danger-text);
+    }
+    .remove:active { transform: scale(0.95); }
+
     .rules {
-      margin: var(--space-ms) 0 0;
+      margin: var(--space-md) 0 0;
       padding-left: 20px;
       color: var(--color-text-secondary);
       font-size: var(--text-sm);
@@ -137,32 +222,21 @@
       font-size: 0.92em;
     }
 
-    .invalid {
-      margin: var(--space-ms) 0 0;
-      padding: var(--space-ms) var(--space-md);
-      border: 1px solid var(--color-danger-border);
-      border-radius: var(--radius-md);
-      background: var(--color-error-bg);
-      color: var(--color-danger-text);
-      font-size: var(--text-sm);
-    }
-    .invalid p { margin: 0 0 var(--space-xs); font-weight: var(--weight-semibold); }
-    .invalid ul { margin: 0; padding-left: 20px; }
-    .invalid li { font-family: var(--font-mono); overflow-wrap: anywhere; }
-
-    .actions {
+    .status-row {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: var(--space-sm) var(--space-md);
-      margin-top: var(--space-md);
-      padding-top: var(--space-md);
-      border-top: 1px solid var(--color-border);
+      gap: var(--space-sm) var(--space-ms);
+      min-height: 32px;
+      margin-top: var(--space-ms);
     }
+    /* 沒有訊息時不佔空間；不用 display: none，live region 要一直留在無障礙樹裡才會被念出來 */
+    .status-row:has(.status:empty):has(#undo[hidden]) { min-height: 0; margin-top: 0; }
 
     /* Anchor UI 的 btn--primary（md 尺寸） */
     .primary {
       display: inline-flex;
+      flex: none;
       align-items: center;
       justify-content: center;
       min-height: 40px;
@@ -193,13 +267,39 @@
     }
     .primary:active { transform: scale(0.98); }
 
+    /* Anchor UI 的 btn--ghost（sm 尺寸） */
+    .ghost {
+      min-height: 32px;
+      margin: 0;
+      padding: 0 var(--space-ms);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--color-text-primary);
+      font-family: var(--font-ui);
+      font-size: var(--text-sm);
+      font-weight: var(--weight-medium);
+      cursor: pointer;
+      transition:
+        background-color var(--transition-base),
+        border-color var(--transition-base),
+        color var(--transition-base),
+        transform var(--transition-fast);
+    }
+    .ghost:hover {
+      border-color: var(--color-brand-border);
+      background: var(--color-brand-dim);
+      color: var(--color-brand-text);
+    }
+    .ghost:active { transform: scale(0.98); }
+
     .status {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      min-height: 1lh;
       color: var(--color-text-muted);
       font-size: var(--text-sm);
+      overflow-wrap: anywhere;
     }
     .status[data-state="saved"] { color: var(--color-success-text); }
     .status[data-state="error"] { color: var(--color-danger-text); }
@@ -213,12 +313,13 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      textarea, .primary { transition: none; }
-      .primary:active { transform: none; }
+      .add-row input, .primary, .ghost, .remove { transition: none; }
+      .primary:active, .ghost:active, .remove:active { transform: none; }
     }
     @media (forced-colors: active) {
-      .primary { border-color: ButtonText; }
-      textarea:focus { outline: 2px solid Highlight; outline-offset: 1px; }
+      .primary, .ghost { border-color: ButtonText; }
+      .remove:hover { border-color: Highlight; }
+      .add-row input:focus { outline: 2px solid Highlight; outline-offset: 1px; }
     }
   </style>
 </head>
@@ -237,32 +338,38 @@
         <path d="M10 2.5 3.5 5v4.6c0 4 2.8 6.9 6.5 7.9 3.7-1 6.5-3.9 6.5-7.9V5L10 2.5Z"/>
         <path d="M10 7v3.5M10 13.2v.3"/>
       </svg>
-      <span>請先把不希望文字離開頁面的網站（例如院內系統）填進下方的排除網站清單。Gloss 在這些網站上完全停用，不會查詢，也不會送出任何內容。</span>
+      <span>想排除的網站請填在下方清單。Gloss 在這些網站上完全停用，不會查詢，也不會送出任何內容。</span>
     </p>
 
     <section class="card" aria-labelledby="excluded-heading">
-      <h2 id="excluded-heading"><label for="excluded-sites">排除網站</label><small>Excluded Site</small></h2>
-      <p class="description" id="excluded-description">一行一筆，填網域或 IPv4 位址。</p>
+      <h2 id="excluded-heading">排除網站<small>Excluded Site</small></h2>
+      <p class="description">新增或移除後立即生效，不用另外儲存。</p>
 
-      <textarea id="excluded-sites" spellcheck="false" autocomplete="off" aria-invalid="false"
-        aria-describedby="excluded-description excluded-rules"
-        placeholder="例如：&#10;example.org&#10;intranet.example.com&#10;10.1.2.3"></textarea>
+      <!-- 用原生 form 的隱式送出處理 Enter：輸入法組字時瀏覽器不會送出，不必自己判斷 isComposing -->
+      <form id="add-form" class="add-row" novalidate>
+        <input id="new-site" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+          aria-label="要排除的網域或 IPv4 位址" aria-describedby="add-hint" aria-invalid="false"
+          placeholder="網域或 IPv4 位址，例如 example.org">
+        <button class="primary" type="submit">新增</button>
+      </form>
+      <!-- 一直留在頁面上（沒有錯誤時是空的）：role="alert" 的元素要先存在，換上新內容時螢幕閱讀器才會念 -->
+      <p class="field-error" id="add-error" role="alert"></p>
+      <p class="hint" id="add-hint">可以直接貼上網址，只會留下網域。一次加入多筆時，用空白或逗號分隔。</p>
 
-      <ul class="rules" id="excluded-rules">
-        <li>網域會連同所有子網域一起排除：填 <code>example.org</code> 也會排除 <code>a.example.org</code>。</li>
-        <li>IP 位址要完全相符，不支援 IPv6。</li>
-        <li>協定、連接埠與路徑會自動去掉，儲存後請確認清單內容是你要的。</li>
-      </ul>
+      <h3 class="list-heading" id="list-heading">已排除的網站（<span id="count">0</span>）</h3>
+      <ul class="site-list" id="site-list" aria-labelledby="list-heading" hidden></ul>
+      <p class="empty" id="empty">清單是空的，Gloss 在所有網站上都會運作。</p>
 
-      <div class="invalid" id="invalid-box" hidden>
-        <p>下列幾行不是有效的網域或 IPv4 位址：</p>
-        <ul id="invalid"></ul>
-      </div>
-
-      <div class="actions">
-        <button id="save" class="primary" type="button">儲存</button>
+      <div class="status-row">
         <span id="status" class="status" role="status"></span>
+        <button id="undo" class="ghost" type="button" hidden>復原</button>
       </div>
+
+      <ul class="rules">
+        <li>網域會連同所有子網域一起排除：加入 <code>example.org</code> 也會排除 <code>a.example.org</code>。</li>
+        <li>IP 位址要完全相符，不支援 IPv6。</li>
+        <li>協定、連接埠與路徑會自動去掉，加入後請確認清單裡的內容是你要的。</li>
+      </ul>
     </section>
 
     <footer id="version"></footer>
