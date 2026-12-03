@@ -16,13 +16,16 @@ All docs are written in Traditional Chinese; keep that when editing them. Every 
 
 ## Commands
 
-There is no build step and no package.json. Run commands from the repo root.
+There is no build step, and the extension has no dependencies (the only package.json is the e2e harness's, in `tests/e2e/`). Run commands from the repo root unless noted.
 
-- Unit tests (Node's built-in runner, no dependencies): `node --test`
-- One file: `node --test tests/excluded.test.mjs`; one test by name: `node --test --test-name-pattern="blob"`
+Requires Node 22.12+ (CI uses 24).
+
+- Unit tests (Node's built-in runner, no dependencies): `node --test "tests/*.test.mjs"`. CI (`.github/workflows/ci.yml`) runs exactly this on PRs and on pushes to `main`. Pass the glob rather than a bare `node --test`, which would also run any `*.test.*` / `test/` files it finds in vendored code.
+- One file: `node --test tests/excluded.test.mjs`; one test by name: `node --test --test-name-pattern="blob" "tests/*.test.mjs"`
+- Browser tests, from `tests/e2e/`: `npm install` once, then `npm test` (all suites, a few minutes) or `npm test -- options excluded` (suites whose name contains a filter). They drive the locally installed Chrome through `puppeteer-core` (set `CHROME_PATH` if it is not in the default location), call the real Google Translate API, and save screenshots to `tests/e2e/screenshots/`. Local only, not in CI.
 - Run the extension: `chrome://extensions` → enable developer mode → "Load unpacked" → select the repo root. After changing code, press the extension's reload button **and** refresh the tabs you test in (already-open tabs keep the old content script, which can no longer reach the background).
 
-Unit tests cover the pure background modules only. Anything touching `chrome.*`, the content script or the popup has to be checked in a real Chrome.
+Unit tests cover the pure background modules. `tests/invariants.test.mjs` statically checks the invariants below that a broken change would otherwise only reveal in Chrome; add a check there when you add such a rule. Anything touching `chrome.*`, the content script or the popup is covered by the browser tests or has to be checked by hand in a real Chrome.
 
 ## Architecture invariants
 

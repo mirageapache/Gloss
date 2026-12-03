@@ -119,6 +119,11 @@ gloss/
 │       └── lemmas.json        # 詞形反查表
 ├── scripts/
 │   └── build-ecdict.py        # ECDICT CSV → 繁體轉換與台灣用語轉換、刪欄位、建立詞形反查表、輸出分片
+├── tests/
+│   ├── *.test.mjs             # 單元測試（node --test "tests/*.test.mjs"，沒有相依套件）
+│   ├── invariants.test.mjs    # 架構約束的靜態檢查（manifest、不靜態 import JSON、沒有簡體字…）
+│   └── e2e/                   # 瀏覽器端測試（puppeteer-core 驅動本機 Chrome，只在本機執行）
+├── .github/workflows/ci.yml   # PR 與推送到 main 時執行單元測試
 └── icons/
 ```
 
