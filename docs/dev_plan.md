@@ -309,7 +309,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 - [x] 建立專案資料夾與 `manifest.json`
 - [x] 準備圖示
-- [ ] 在 `chrome://extensions` 開啟開發人員模式，載入未封裝的擴充功能
+- [x] 在 `chrome://extensions` 開啟開發人員模式，載入未封裝的擴充功能
 - [x] 確認 content script 能透過動態註冊注入（在 console 印出 log），而且 service worker 重新啟動後不會因重複註冊而出錯
 
 ### 階段 1：MVP — Alt + 選取即翻譯（約 0.5～1 天）
