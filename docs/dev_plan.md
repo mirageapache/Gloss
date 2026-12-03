@@ -122,7 +122,7 @@ gloss/
 本專案**不使用打包工具**，因此：
 
 - MV3 不能載入遠端程式碼，PDF.js 與 `compromise` 都直接放進 repo。
-- Background 是 ES module（`"type": "module"`），可以用 `import`。
+- Background 是 ES module（`"type": "module"`），可以用 `import`。但不要用 `import … with { type: 'json' }` 匯入 JSON：service worker 閒置被回收後會重新啟動失敗，所有訊息都收不到。擴充套件內的資料檔一律在第一次用到時用 `fetch` 讀取。
 - Content script 不能是 ES module：`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依序列在 `js` 陣列裡，共用同一個全域範圍。
 
 ### 2.4 `manifest.json` 草稿

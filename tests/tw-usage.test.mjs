@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createPhraseConverter, toTaiwanUsage } from '../background/tw-usage.js';
+import { createPhraseConverter, toTaiwanUsage as toTaiwanUsageViaFetch } from '../background/tw-usage.js';
 
 const table = JSON.parse(readFileSync(new URL('../data/tw-phrases.json', import.meta.url), 'utf8'));
+// 實際的 toTaiwanUsage 在 service worker 裡用 fetch 讀對照表；這裡直接用同一份對照表建立轉換函式。
+const toTaiwanUsage = createPhraseConverter(table);
 
 test('createPhraseConverter 由左到右做最長比對', () => {
   const convert = createPhraseConverter({ 視頻: '影片', 視頻會議: '視訊會議', 會議: '開會' });
@@ -85,5 +87,24 @@ test('對照表：key 與 value 都是非空字串，而且沒有簡體字形的
   for (const [key, value] of Object.entries(table)) {
     assert.ok(key.length > 0 && typeof value === 'string' && value.length > 0, key);
     assert.doesNotMatch(key + value, /[软视频网络认务综调数据码]/, key);
+  }
+});
+
+test('toTaiwanUsage 用 fetch 讀對照表，讀取失敗不快取，下次重試', async () => {
+  const realFetch = globalThis.fetch;
+  const tableText = readFileSync(new URL('../data/tw-phrases.json', import.meta.url), 'utf8');
+  let calls = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      calls++;
+      assert.match(String(url), /\/data\/tw-phrases\.json$/);
+      return calls === 1 ? new Response('', { status: 500 }) : new Response(tableText);
+    };
+    await assert.rejects(toTaiwanUsageViaFetch('軟件'), /HTTP 500/);
+    assert.equal(await toTaiwanUsageViaFetch('軟件'), '軟體');
+    assert.equal(await toTaiwanUsageViaFetch('視頻'), '影片');
+    assert.equal(calls, 2); // 成功之後就快取，不再讀取
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });

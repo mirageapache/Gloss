@@ -52,7 +52,8 @@
         // background 用來檢查這個 frame 的每一層上層是不是 Excluded Site。
         ancestorOrigins: [...location.ancestorOrigins],
       });
-    } catch {
+    } catch (error) {
+      console.warn('[Gloss] 無法與 background 通訊', error);
       return null;
     }
   }

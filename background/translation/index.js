@@ -10,5 +10,5 @@ const TARGET_LANG = 'zh-TW';
 // 失敗時丟出例外。
 export async function translateToTaiwanChinese(text) {
   const translated = await translateWithGoogle(text, TARGET_LANG);
-  return { text: toTaiwanUsage(translated), source: 'google' };
+  return { text: await toTaiwanUsage(translated), source: 'google' };
 }

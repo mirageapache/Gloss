@@ -1,5 +1,6 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   PASSAGE_CHAR_LIMIT,
   handleLookup,
@@ -13,9 +14,14 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+// 台灣用語對照表也是用 fetch 讀取的（Node 的 fetch 不支援 file: 網址），由替身直接提供檔案內容，
+// 不列入 calls。
+const PHRASE_TABLE = readFileSync(new URL('../data/tw-phrases.json', import.meta.url), 'utf8');
+
 function stubFetch(handler) {
   const calls = [];
   globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/data/tw-phrases.json')) return new Response(PHRASE_TABLE);
     calls.push({ url: String(url), options });
     return handler(url, options);
   };
