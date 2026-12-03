@@ -1,5 +1,6 @@
 // 浮動小視窗。放在 closed Shadow DOM 裡，網站的 CSS 影響不到它，網站的腳本也讀不到內容。
 // 一般腳本（不是 ES module）：與 content.js 共用同一個全域範圍，所以只對外留下 GlossPopup 一個名稱。
+// 必須在 shared/anchor-tokens.js 之後載入。
 
 const GlossPopup = (() => {
   const GAP_PX = 8; // 小視窗與選取範圍、視窗邊緣之間的距離
@@ -10,49 +11,45 @@ const GlossPopup = (() => {
   // 不必把檔案開放給網頁讀取（web_accessible_resources 會讓任何網頁偵測到這個擴充套件），
   // 沒有載入完成前的空窗，擴充套件重新載入後舊分頁也還能顯示提示。
   //
+  // 顏色、字型、圓角等 token 來自 GlossTokens（shared/anchor-tokens.js，Anchor UI 的設計系統），
+  // 外觀比照 Anchor UI 的 popover 元件，但字級、行高、內距與寬度放大一級（text-base、leading-relaxed），
+  // 因為這裡要閱讀譯文與字典內容，不是簡短的選單。token 定義在 .panel 上，網頁自己的 CSS 變數蓋不過去。
+  //
   // 小視窗是 popover，顯示時進入 top layer：網頁的 <dialog> 或全螢幕元素蓋不住它，
   // 也不受網頁 z-index 與 overflow 影響。顏色跟著系統的深色／淺色設定。
   const STYLES = `
-    .panel {
-      --surface: light-dark(#ffffff, #232327);
-      --text: light-dark(#1d1d21, #ececf1);
-      --muted: light-dark(#6b6b76, #a1a1ac);
-      --border: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 12%));
-      --accent: light-dark(#2563eb, #8ab4ff);
-      --track: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 16%));
-      --danger: light-dark(#b42318, #ff9b8f);
-      --shadow: light-dark(rgb(15 15 30 / 14%), rgb(0 0 0 / 50%));
+    ${GlossTokens.css('.panel')}
 
-      color-scheme: light dark;
+    .panel {
       position: fixed;
       inset: auto;
       margin: 0;
       box-sizing: border-box;
       width: max-content;
-      min-width: 120px;
+      min-width: 10rem;
       /* 百分比以視窗扣掉捲軸後的大小計算（100vw 會含捲軸寬度） */
-      max-width: min(420px, calc(100% - 16px));
+      max-width: min(26rem, calc(100% - 16px));
       max-height: min(360px, 60%);
       overflow-y: auto;
       overscroll-behavior: contain;
       scrollbar-width: thin;
-      scrollbar-color: var(--muted) transparent;
-      padding: 12px 16px;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      background: var(--surface);
-      color: var(--text);
-      box-shadow:
-        0 1px 2px var(--shadow),
-        0 12px 32px -8px var(--shadow);
-      font: 15px/1.65 system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      scrollbar-color: var(--color-text-muted) transparent;
+      padding: var(--space-ms) var(--space-md);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      background-color: var(--color-base);
+      color: var(--color-text-primary);
+      box-shadow: var(--shadow-popover);
+      font-family: var(--font-ui);
+      font-size: var(--text-base);
+      line-height: var(--leading-relaxed);
       text-align: left;
       -webkit-font-smoothing: antialiased;
 
       opacity: 0;
-      transition-property: opacity, translate, display, overlay;
-      transition-duration: 140ms;
-      transition-timing-function: ease-out;
+      transition-property: opacity, scale, display, overlay;
+      transition-duration: 150ms;
+      transition-timing-function: ease;
       transition-behavior: allow-discrete;
     }
 
@@ -65,12 +62,12 @@ const GlossPopup = (() => {
 
     @media (prefers-reduced-motion: no-preference) {
       .panel {
-        translate: 0 4px;
+        scale: 0.95;
       }
       .panel:popover-open {
-        translate: 0 0;
+        scale: 1;
         @starting-style {
-          translate: 0 4px;
+          scale: 0.95;
         }
       }
     }
@@ -90,25 +87,26 @@ const GlossPopup = (() => {
     .meta {
       display: flex;
       flex-wrap: wrap;
-      gap: 4px 10px;
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 12px;
-      line-height: 1.4;
+      gap: var(--space-xs) var(--space-ms);
+      margin-top: var(--space-sm);
+      padding-top: var(--space-sm);
+      border-top: 1px solid var(--color-border);
+      color: var(--color-text-muted);
+      font-size: var(--text-xs);
+      line-height: var(--leading-normal);
     }
 
     .status {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--space-sm);
+      font-size: var(--text-sm);
     }
     .status.loading {
-      color: var(--muted);
+      color: var(--color-text-secondary);
     }
     .status.error {
-      color: var(--danger);
+      color: var(--color-danger-text);
     }
     .status svg {
       flex: none;
@@ -123,8 +121,8 @@ const GlossPopup = (() => {
       width: 14px;
       height: 14px;
       margin: 0;
-      border: 2px solid var(--track);
-      border-top-color: var(--accent);
+      border: 2px solid var(--color-border);
+      border-top-color: var(--color-brand-500);
       border-radius: 50%;
       background: none;
       animation: spin 0.8s linear infinite;
@@ -229,9 +227,10 @@ const GlossPopup = (() => {
     let top = anchor.bottom + GAP_PX;
     const roomBelow = height - anchor.bottom - GAP_PX * 2;
     const roomAbove = anchor.top - GAP_PX * 2;
-    if (panelHeight > roomBelow && roomAbove > roomBelow) {
-      top = anchor.top - GAP_PX - panelHeight;
-    }
+    const above = panelHeight > roomBelow && roomAbove > roomBelow;
+    if (above) top = anchor.top - GAP_PX - panelHeight;
+    // 縮放動畫從靠近選取範圍的那一邊展開（比照 Anchor UI 的 popover）
+    panel.style.transformOrigin = above ? 'bottom left' : 'top left';
 
     if (isInViewport(anchor, width, height)) {
       left = Math.max(GAP_PX, Math.min(left, width - panelWidth - GAP_PX));

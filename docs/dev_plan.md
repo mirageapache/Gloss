@@ -98,11 +98,14 @@ gloss/
 │   ├── notes-outbox.js        # Pending Note 暫存與送出
 │   ├── cache.js               # 查詢快取
 │   └── vendor/                # compromise（放進 repo，不從網路載入）
+├── shared/
+│   └── anchor-tokens.js       # 設計 token（取自 Anchor UI；小視窗與 Options 共用，見 ADR 0003）
 ├── content/
 │   ├── popup-ui.js            # 浮動小視窗（Shadow DOM，樣式寫在檔案裡）、位置計算
 │   └── content.js             # Trigger 偵測、連結點擊攔截、Context 擷取
 ├── options/
 │   ├── options.html
+│   ├── apply-tokens.js        # 把設計 token 套到 :root（同步載入，避免閃爍）
 │   ├── options.js
 │   └── ecdict-import.js       # 分批匯入詞庫到 IndexedDB（可續傳）
 ├── pdf-viewer/
@@ -123,7 +126,7 @@ gloss/
 
 - MV3 不能載入遠端程式碼，PDF.js 與 `compromise` 都直接放進 repo。
 - Background 是 ES module（`"type": "module"`），可以用 `import`。但不要用 `import … with { type: 'json' }` 匯入 JSON：service worker 閒置被回收後會重新啟動失敗，所有訊息都收不到。擴充套件內的資料檔一律在第一次用到時用 `fetch` 讀取。
-- Content script 不能是 ES module：`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依序列在 `js` 陣列裡，共用同一個全域範圍。
+- Content script 不能是 ES module：`shared/anchor-tokens.js`、`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依這個順序列在 `js` 陣列裡，共用同一個全域範圍。
 
 ### 2.4 `manifest.json` 草稿
 
@@ -396,7 +399,7 @@ v. 開處方；規定，指定
 - [ ] 把 **PDF.js 官方預建檢視器**放進 `pdf-viewer/pdfjs/`，不自己寫檢視器
 - [ ] 按擴充套件圖示時判斷目前分頁是不是 PDF：網址路徑以 `.pdf` 結尾，或對該網址發 `HEAD` 請求得到 `Content-Type: application/pdf`（許多 PDF 網址不以 `.pdf` 結尾，例如 arXiv）。是就在同一個分頁開啟內建檢視器，不是就開啟 Options 頁面
 - [ ] `viewer-glue.js` 自己下載 PDF（帶上 cookie，讓需要登入的期刊網站也能用）再交給檢視器開啟，避開預建檢視器對「不同來源檔案」的限制
-- [ ] 檢視器頁面用 `<script>` 直接載入 `popup-ui.js` 與 `content.js`：**動態註冊的 content script 不會注入擴充套件自己的頁面**
+- [ ] 檢視器頁面用 `<script>` 依序直接載入 `shared/anchor-tokens.js`、`popup-ui.js` 與 `content.js`（少了第一個，`popup-ui.js` 會出錯）：**動態註冊的 content script 不會注入擴充套件自己的頁面**
 - [ ] Excluded Site 以 PDF 的原始網址比對（見 4.6）；Note 的 `url` 也記錄原始網址，不是 `chrome-extension://…`
 - [ ] **PDF 專用的 Context 擷取**：PDF.js 的文字層是「一行一個元素」，4.5 的做法只會拿到一行。改成把該頁文字層的所有元素依序接成一段文字（行尾的連字號與下一行接起來），算出選取起點在其中的位移，再切句
 - [ ] 選到被換行切開的字（`pre-` ／ `scribed`）時，接回完整的字再查

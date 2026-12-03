@@ -13,7 +13,7 @@ async function applyContentScriptRegistration() {
   const script = {
     id: CONTENT_SCRIPT_ID,
     // 一般腳本，依序載入，共用同一個全域範圍。
-    js: ['content/popup-ui.js', 'content/content.js'],
+    js: ['shared/anchor-tokens.js', 'content/popup-ui.js', 'content/content.js'],
     matches: ['<all_urls>'],
     // 清單清空時也要明確傳空陣列，否則更新時會保留舊的排除規則。
     excludeMatches: toExcludeMatches(await loadExcludedSites()),
