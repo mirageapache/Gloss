@@ -3,6 +3,7 @@
 
 import { EXCLUDED_SITES_KEY, isExcluded, loadExcludedSites, toExcludeMatches } from './excluded.js';
 import { handleLookup } from './lookup.js';
+import { isDictionaryReady } from './ecdict-db.js';
 
 const CONTENT_SCRIPT_ID = 'gloss-content';
 
@@ -37,10 +38,13 @@ function syncContentScripts() {
     });
 }
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   syncContentScripts();
   if (reason === chrome.runtime.OnInstalledReason.INSTALL) {
-    // 剛安裝時清單是空的，開啟 Options 頁面提示使用者先填入 Excluded Site。
+    // 剛安裝時清單是空的，開啟 Options 頁面提示使用者先填入 Excluded Site；詞庫也在那裡匯入。
+    chrome.runtime.openOptionsPage();
+  } else if (reason === chrome.runtime.OnInstalledReason.UPDATE && !(await isDictionaryReady().catch(() => true))) {
+    // 更新後詞庫版本變了（或上次沒匯入完）：開啟 Options 頁面重新匯入。
     chrome.runtime.openOptionsPage();
   }
 });

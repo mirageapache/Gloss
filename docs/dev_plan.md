@@ -46,7 +46,7 @@
 | Background Service Worker | 動態註冊 content script（排除 Excluded Site）、**每次請求再檢查一次 Excluded Site**、分類 Lookup、查詢 ECDICT、呼叫字典與翻譯 API、快取、右鍵選單、快捷鍵、送出 Pending Note |
 | Options 頁面 | Trigger 設定、Excluded Site 清單、ECDICT 詞庫匯入（含進度）、翻譯來源順序、API 金鑰、Notes System 連線設定與 Pending Note 狀態、AI 模型 |
 | PDF 檢視器頁面 | 內建 PDF.js 預建檢視器，讓 PDF 論文裡也能觸發 Lookup |
-| `chrome.storage` / IndexedDB | `storage.local` 存設定、金鑰、Pending Note 與詞庫匯入進度；`storage.session` 存查詢快取；IndexedDB 存 ECDICT 詞庫與詞形反查表 |
+| `chrome.storage` / IndexedDB | `storage.local` 存設定、金鑰與 Pending Note；`storage.session` 存查詢快取；IndexedDB 存 ECDICT 詞庫、詞形反查表與匯入進度 |
 
 ### 2.2 資料流程
 
@@ -190,8 +190,9 @@ gloss/
 
 **詞庫匯入**（`options/ecdict-import.js`）：
 
-- 匯入在 **Options 頁面**執行，不在 service worker 裡做（service worker 隨時可能被回收，也沒有畫面可以顯示進度）。安裝後自動開啟 Options 頁面並開始匯入。
-- 一次匯入一個分片，每完成一片就把進度（詞庫版本、已完成的分片數）寫進 `storage.local`；頁面被關掉後，下次開啟從中斷處繼續。
+- 匯入在 **Options 頁面**執行，不在 service worker 裡做（service worker 隨時可能被回收，也沒有畫面可以顯示進度）。安裝後自動開啟 Options 頁面並開始匯入；更新擴充套件後詞庫版本變了，也會自動開啟。
+- 一次匯入一步（一個分片，最後是候選 Lemma 表）。進度（詞庫版本、已完成的步數）存在 IndexedDB，和這一步的資料在**同一個交易**裡寫入，資料庫被清掉時進度也跟著不見，兩者不會不一致；頁面被關掉後，下次開啟從中斷處繼續。`storage.local` 只用來把進度通知給其他 Options 分頁。
+- 多個 Options 分頁同時開著時，用 Web Locks 讓同一時間只有一個分頁在匯入。
 - 匯入完成前，Word 與 Phrase 一律退回翻譯，並在彈窗註明「詞庫尚未匯入完成」。
 
 ### 3.2 段落與片語（翻譯）
@@ -352,7 +353,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
   - [x] 由 `exchange` 欄位與 `lemma.en.txt` 建立詞形反查表
   - [x] 輸出分片與 `index.json`，並印出實測大小（超過約 60 MB 再討論是否篩選）
   - [x] 附上 ECDICT 的 MIT 授權聲明（見 ADR 0004）
-- [ ] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
+- [x] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
 - [ ] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
 - [ ] Phrase 先整串查 ECDICT，查不到再翻譯
 - [ ] Word 彈窗分段顯示：`lookup` 回應先顯示 ECDICT，`enrich` 回應後補 Free Dictionary（見 4.4）
