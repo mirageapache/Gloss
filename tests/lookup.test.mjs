@@ -37,6 +37,12 @@ test('normalizeSelection 合併空白並去頭去尾', () => {
   assert.equal(normalizeSelection({ a: 1 }), '');
 });
 
+test('normalizeSelection 去掉軟連字號與零寬字元，不間斷空格與全形空格當成一般空白', () => {
+  assert.equal(normalizeSelection('pre\u00ADscribed'), 'prescribed');
+  assert.equal(normalizeSelection('take\u200Boff'), 'takeoff');
+  assert.equal(normalizeSelection('\uFEFFtake\u00A0\u3000off'), 'take off');
+});
+
 test('hasEnglishLetter', () => {
   assert.equal(hasEnglishLetter('COVID-19'), true);
   assert.equal(hasEnglishLetter('這是中文'), false);

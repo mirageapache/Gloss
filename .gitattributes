@@ -1,0 +1,2 @@
+# build-ecdict.py 產生的詞庫：不轉換換行、不顯示差異（見 docs/adr/0004-ecdict-output-committed.md）
+data/ecdict/** -text -diff

@@ -5,9 +5,13 @@ import { translateToTaiwanChinese } from './translation/index.js';
 
 export const PASSAGE_CHAR_LIMIT = 3000;
 
-// 去除前後空白，把連續空白（含換行）合併成一個空格。
+// 看不見的字元：軟連字號（排版斷字用）、零寬空格與零寬連接符、BOM。網頁與 PDF 常夾帶，
+// 不去掉的話，夾著軟連字號的 wellbeing 查不到字典，夾著零寬空格的 take off 會被當成一個字。
+const INVISIBLE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g;
+
+// 去掉看不見的字元，去除前後空白，把連續空白（含換行）合併成一個空格。
 export function normalizeSelection(text) {
-  return typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+  return typeof text === 'string' ? text.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim() : '';
 }
 
 // 不含任何英文字母的選取不產生 Lookup。
