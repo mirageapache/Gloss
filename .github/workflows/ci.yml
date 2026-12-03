@@ -1,0 +1,25 @@
+# 單元測試與架構約束的靜態檢查（tests/*.test.mjs）。沒有相依套件，不需要 npm install。
+# 瀏覽器端測試（tests/e2e/）要載入擴充套件並呼叫 Google 翻譯，只在本機手動執行。
+name: CI
+
+on:
+  # 分支的變更透過 PR 檢查；只對 main 的 push 另外跑，避免同一個 commit 跑兩次
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: 單元測試與架構約束檢查
+        # 明確指定檔案，不讓 node --test 自動搜尋整個 repo（之後放進 repo 的第三方套件可能帶著自己的測試）
+        run: node --test "tests/*.test.mjs"

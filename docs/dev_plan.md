@@ -98,12 +98,14 @@ gloss/
 │   ├── notes-outbox.js        # Pending Note 暫存與送出
 │   ├── cache.js               # 查詢快取
 │   └── vendor/                # compromise（放進 repo，不從網路載入）
+├── shared/
+│   └── anchor-tokens.js       # 設計 token（取自 Anchor UI；小視窗與 Options 共用，見 ADR 0003）
 ├── content/
-│   ├── popup-ui.js            # 浮動小視窗（Shadow DOM）
-│   ├── content.js             # Trigger 偵測、連結點擊攔截、位置計算、Context 擷取
-│   └── popup.css
+│   ├── popup-ui.js            # 浮動小視窗（Shadow DOM，樣式寫在檔案裡）、位置計算
+│   └── content.js             # Trigger 偵測、連結點擊攔截、Context 擷取
 ├── options/
 │   ├── options.html
+│   ├── apply-tokens.js        # 把設計 token 套到 :root（同步載入，避免閃爍）
 │   ├── options.js
 │   └── ecdict-import.js       # 分批匯入詞庫到 IndexedDB（可續傳）
 ├── pdf-viewer/
@@ -117,14 +119,19 @@ gloss/
 │       └── lemmas.json        # 詞形反查表
 ├── scripts/
 │   └── build-ecdict.py        # ECDICT CSV → 繁體轉換與台灣用語轉換、刪欄位、建立詞形反查表、輸出分片
+├── tests/
+│   ├── *.test.mjs             # 單元測試（node --test "tests/*.test.mjs"，沒有相依套件）
+│   ├── invariants.test.mjs    # 架構約束的靜態檢查（manifest、不靜態 import JSON、沒有簡體字…）
+│   └── e2e/                   # 瀏覽器端測試（puppeteer-core 驅動本機 Chrome，只在本機執行）
+├── .github/workflows/ci.yml   # PR 與推送到 main 時執行單元測試
 └── icons/
 ```
 
 本專案**不使用打包工具**，因此：
 
 - MV3 不能載入遠端程式碼，PDF.js 與 `compromise` 都直接放進 repo。
-- Background 是 ES module（`"type": "module"`），可以用 `import`。
-- Content script 不能是 ES module：`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依序列在 `js` 陣列裡，共用同一個全域範圍。
+- Background 是 ES module（`"type": "module"`），可以用 `import`。但不要用 `import … with { type: 'json' }` 匯入 JSON：service worker 閒置被回收後會重新啟動失敗，所有訊息都收不到。擴充套件內的資料檔一律在第一次用到時用 `fetch` 讀取。
+- Content script 不能是 ES module：`shared/anchor-tokens.js`、`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依這個順序列在 `js` 陣列裡，共用同一個全域範圍。
 
 ### 2.4 `manifest.json` 草稿
 
@@ -143,11 +150,7 @@ gloss/
       "suggested_key": { "default": "Alt+Shift+T" },
       "description": "查詢目前選取的文字"
     }
-  },
-  "web_accessible_resources": [{
-    "resources": ["content/popup.css"],
-    "matches": ["<all_urls>"]
-  }]
+  }
 }
 ```
 
@@ -159,6 +162,8 @@ gloss/
 - `host_permissions: ["<all_urls>"]` 動態註冊 content script 時需要它；它也涵蓋翻譯與字典 API、使用者自訂的 Notes System 網址，以及 PDF 檢視器下載任意網址的 PDF。
 - `action`：在 PDF 分頁按擴充套件圖示，就用內建檢視器開啟同一份 PDF；在其他分頁則開啟 Options 頁面（見階段 5）。
 - `commands`：快捷鍵可在 `chrome://extensions/shortcuts` 修改，不需要自己做設定畫面。
+- **沒有 `web_accessible_resources`**。小視窗的樣式寫在 `popup-ui.js` 裡，用 `adoptedStyleSheets` 套用到 Shadow DOM，不另外載入 CSS 檔：開放檔案給網頁讀取會讓任何網頁偵測到這個擴充套件，而且樣式載入失敗時小視窗會顯示不出來。
+- 上面是完整版的草稿；實際的 `manifest.json` 只宣告目前用到的權限，其餘（`unlimitedStorage`、`contextMenus`、`alarms`、`commands`）在第一次用到的階段加入。
 
 ---
 
@@ -212,6 +217,8 @@ gloss/
 - **只收沒有歧義的詞條**：初始內容從 OpenCC 的台灣用語詞庫（`TWPhrases.txt`，約 1,000 條）挑選，**排除在台灣也是正確用語、只是意思不同的詞**。例如 `程序`（手術程序）、`循環`（血液循環）、`局部`（局部麻醉）、`參數`、`項目`、`社區`、`文件`、`支持`、`對象`、`計算機`（台灣指計算器）都不收。直接套用整份詞庫會把「局部麻醉」變成「區域性麻醉」、「血液循環」變成「血液迴圈」。
 - **格式**：`{ "軟件": "軟體", "用戶": "使用者", … }`，key 與 value 都是繁體字形。
 - **套用方式**：由左到右做最長比對替換（`tw-usage.js`），不需要把 OpenCC 放進 repo。`build-ecdict.py` 在 `s2tw` 之後用同一份表、同樣的規則轉換。
+- **比對不看詞的邊界**：替換是單純的字串比對，key 可能橫跨兩個相鄰的詞。`接口` 會改壞「直**接口**服」、`在線` 會改壞「**在線**上」、`顯存` 會改壞「明**顯存**在」，這類 key 即使本身沒有歧義也不收。
+- **保護詞條**：key 與 value 相同的詞條代表「整串原樣保留」，用來保護裡面較短的 key。例如收了 `內存 → 記憶體` 就要加上 `內存在 → 內存在`（「體內存在」），收了 `算法 → 演算法` 就要加上 `演算法 → 演算法`（否則已經正確的「演算法」會變成「演演算法」）。`tests/tw-usage.test.mjs` 會檢查每個 value 再轉換一次不會改變。
 - **維護**：使用時看到大陸用語就把它加進表裡；改了表之後要重跑 `build-ecdict.py` 並重新匯入詞庫，ECDICT 的釋義才會更新。
 
 決策理由見 [ADR 0002](adr/0002-taiwan-usage-curated-phrase-table.md)。
@@ -279,7 +286,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 ### 4.6 Excluded Site（排除網站）
 
-- Options 裡可編輯的清單，每一筆是**網域或 IP 位址**（院內系統常只有 IP）。儲存時正規化：去掉協定、路徑與連接埠。網域比對**本身與所有子網域**；IP 位址完全相符才算。
+- Options 裡的清單，每一筆是**網域或 IPv4 位址**（院內系統常只有 IP；不支援 IPv6）。介面是一個輸入框加上下方的清單，每一筆都有移除按鈕；新增與移除立即生效，最近一次變更可以復原。一次可以輸入多筆（空白或逗號分隔），加入時正規化：去掉協定、路徑與連接埠；只要有一筆無法辨識（含打錯的協定），整批都不加入並指出是哪幾筆。網域比對**本身與所有子網域**；IP 位址完全相符才算。
 - **預設清單是空的**，不把院內網域寫進程式碼（repo 可能公開）。安裝後自動開啟 Options 頁面，最上方提示先填入院內網域。
 - 在 Excluded Site 上**完全停用**，連本地 ECDICT 查詢也不做。只做本地查詢不夠，因為按下「列入筆記」一樣會把 Context 送出去。
 
@@ -287,12 +294,14 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 1. **不注入**：清單轉成 `excludeMatches`，Excluded Site 上沒有 content script。
 2. **Background 每次都再檢查**：`excluded.js` 提供 `isExcluded(url)`，下列每個入口都要先呼叫，命中就直接結束、不送出任何資料：
-   - content script 傳來的所有訊息（`lookup`、`enrich`、列入筆記、AI 解釋）：檢查訊息來源 frame 的網址**與**所在分頁的網址。
+   - content script 傳來的所有訊息（`lookup`、`enrich`、列入筆記、AI 解釋）：檢查訊息來源 frame 的網址**與**所在分頁的網址，以及兩者之間每一層 frame 的來源（content script 把 `location.ancestorOrigins` 放在訊息裡）。Excluded Site 的頁面可能內嵌別的網站的 iframe，這個 iframe 本身不在清單內，但它是 Excluded Site 頁面的一部分。
    - 右鍵選單、快捷鍵：檢查分頁與 frame 的網址。
    - 按擴充套件圖示開啟 PDF：檢查 PDF 的原始網址。
    - PDF 檢視器裡傳來的訊息：檢查的是 **PDF 的原始網址**，不是檢視器自己的 `chrome-extension://` 網址。
 
 第 2 層是必要的，因為：右鍵選單與快捷鍵不靠 content script；修改清單前就開著的分頁仍留有 content script；PDF 檢視器是擴充套件自己的頁面，`excludeMatches` 管不到。
+
+已經注入的 content script 在清單改變時（以及 iframe 載入時）會用 `is-excluded` 訊息問 background 自己是不是在 Excluded Site 上；是的話連「按住修飾鍵點連結」都不再攔截，做到完全沒有反應。是否排除一律由 background 判斷，content script 不自己比對清單。
 
 ### 4.7 訊息與快取
 
@@ -306,27 +315,27 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 ### 階段 0：環境準備（約 0.5 小時）
 
-- [ ] 建立專案資料夾與 `manifest.json`
-- [ ] 準備圖示
-- [ ] 在 `chrome://extensions` 開啟開發人員模式，載入未封裝的擴充功能
-- [ ] 確認 content script 能透過動態註冊注入（在 console 印出 log），而且 service worker 重新啟動後不會因重複註冊而出錯
+- [x] 建立專案資料夾與 `manifest.json`
+- [x] 準備圖示
+- [x] 在 `chrome://extensions` 開啟開發人員模式，載入未封裝的擴充功能
+- [x] 確認 content script 能透過動態註冊注入（在 console 印出 log），而且 service worker 重新啟動後不會因重複註冊而出錯
 
 ### 階段 1：MVP — Alt + 選取即翻譯（約 0.5～1 天）
 
-- [ ] Content script 監聽 `dblclick` 與 `mouseup`，**只在按住 Alt／Option 時**以 `window.getSelection()` 取得文字（先寫死預設 Trigger，設定介面留到階段 4）
-- [ ] 合併雙擊產生的 `dblclick` 與 `mouseup`，只觸發一次
-- [ ] 按住 Alt／Option 點到連結文字時，攔截連結的預設行為
-- [ ] 不含英文字母的選取不產生 Lookup
-- [ ] 用 `getBoundingClientRect()` 計算位置，顯示浮動小視窗；小視窗**從一開始就放在 Shadow DOM 裡**（之後再搬成本較高）
-- [ ] Content script 與 background 之間的訊息傳遞，含 requestId（見 4.7）
-- [ ] Background 呼叫 Google 非官方端點（`tl=zh-TW`）並回傳翻譯；Passage 上限 3,000 字元
-- [ ] Google 端點失敗時（定義見 3.2，含回傳驗證頁面），彈窗顯示「翻譯失敗」；階段 4 加入翻譯來源清單前，沒有備援來源
-- [ ] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
-- [ ] 點擊空白處或按 Esc 關閉小視窗
-- [ ] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
-  - [ ] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
-  - [ ] 依清單產生 `excludeMatches` 並更新 content script 註冊
-  - [ ] Background 收到訊息時用 `isExcluded()` 再檢查一次（見 4.6）
+- [x] Content script 監聽 `dblclick` 與 `mouseup`，**只在按住 Alt／Option 時**以 `window.getSelection()` 取得文字（先寫死預設 Trigger，設定介面留到階段 4）
+- [x] 合併雙擊產生的 `dblclick` 與 `mouseup`，只觸發一次
+- [x] 按住 Alt／Option 點到連結文字時，攔截連結的預設行為
+- [x] 不含英文字母的選取不產生 Lookup
+- [x] 用 `getBoundingClientRect()` 計算位置，顯示浮動小視窗；小視窗**從一開始就放在 Shadow DOM 裡**（之後再搬成本較高）
+- [x] Content script 與 background 之間的訊息傳遞，含 requestId（見 4.7）
+- [x] Background 呼叫 Google 非官方端點（`tl=zh-TW`）並回傳翻譯；Passage 上限 3,000 字元
+- [x] Google 端點失敗時（定義見 3.2，含回傳驗證頁面），彈窗顯示「翻譯失敗」；階段 4 加入翻譯來源清單前，沒有備援來源
+- [x] 台灣用語轉換（見 3.3）：建立 `data/tw-phrases.json` 初版與 `tw-usage.js`，譯文顯示前先套用
+- [x] 點擊空白處或按 Esc 關閉小視窗
+- [x] **Excluded Site**（翻譯從 MVP 起就會把文字送到 Google，所以隱私防護不能延後）：
+  - [x] 最簡版 Options 頁面可編輯清單（網域或 IP），安裝後自動開啟並提示填寫
+  - [x] 依清單產生 `excludeMatches` 並更新 content script 註冊
+  - [x] Background 收到訊息時用 `isExcluded()` 再檢查一次（見 4.6）
 
 **驗收標準**：在任一英文網站按住 Option 選取文字，0.5～1 秒內在旁邊顯示繁體中文翻譯；沒按 Option 的選取不觸發；在 Excluded Site 上完全沒有反應；把一個**已經開著**的網站加進清單後，不重新整理也查不出東西。
 
@@ -380,22 +389,22 @@ v. 開處方；規定，指定
 
 ### 階段 4：使用體驗優化（約 2～3 天）
 
-- [ ] 小視窗位置自動避開視窗邊界
+- [x] 小視窗位置自動避開視窗邊界（下方放不下就改放上方；捲動時跟著選取範圍移動）
 - [ ] **Trigger 設定**：修飾鍵（Alt／Option、Shift、Cmd／Win、無；macOS 不提供 Ctrl）與手勢（雙擊、拖曳選取），含 Shift／Cmd 的副作用說明與可編輯區域的排除（見 4.1）
 - [ ] **右鍵選單**「翻譯選取文字」（`chrome.contextMenus`）
 - [ ] **快捷鍵**（`commands`）
 - [ ] **翻譯來源清單與依序備援**；彈窗標示實際使用的來源；加入 DeepL 作為第二順位
 - [ ] 查詢快取（見 4.7）
-- [ ] 載入中與錯誤狀態的提示
+- [x] 載入中與錯誤狀態的提示（回應超過 300 ms 才顯示「翻譯中」）
 - [ ] Options 頁面：Trigger、翻譯來源順序、API 金鑰
-- [ ] 深色模式
+- [x] 深色模式（小視窗跟著系統設定）
 
 ### 階段 5：PDF 檢視器（約 2～3 天）
 
 - [ ] 把 **PDF.js 官方預建檢視器**放進 `pdf-viewer/pdfjs/`，不自己寫檢視器
 - [ ] 按擴充套件圖示時判斷目前分頁是不是 PDF：網址路徑以 `.pdf` 結尾，或對該網址發 `HEAD` 請求得到 `Content-Type: application/pdf`（許多 PDF 網址不以 `.pdf` 結尾，例如 arXiv）。是就在同一個分頁開啟內建檢視器，不是就開啟 Options 頁面
 - [ ] `viewer-glue.js` 自己下載 PDF（帶上 cookie，讓需要登入的期刊網站也能用）再交給檢視器開啟，避開預建檢視器對「不同來源檔案」的限制
-- [ ] 檢視器頁面用 `<script>` 直接載入 `popup-ui.js` 與 `content.js`：**動態註冊的 content script 不會注入擴充套件自己的頁面**
+- [ ] 檢視器頁面用 `<script>` 依序直接載入 `shared/anchor-tokens.js`、`popup-ui.js` 與 `content.js`（少了第一個，`popup-ui.js` 會出錯）：**動態註冊的 content script 不會注入擴充套件自己的頁面**
 - [ ] Excluded Site 以 PDF 的原始網址比對（見 4.6）；Note 的 `url` 也記錄原始網址，不是 `chrome-extension://…`
 - [ ] **PDF 專用的 Context 擷取**：PDF.js 的文字層是「一行一個元素」，4.5 的做法只會拿到一行。改成把該頁文字層的所有元素依序接成一段文字（行尾的連字號與下一行接起來），算出選取起點在其中的位移，再切句
 - [ ] 選到被換行切開的字（`pre-` ／ `scribed`）時，接回完整的字再查
@@ -488,7 +497,8 @@ v. 開處方；規定，指定
 | 簡繁體與台灣用語 | ECDICT 是簡體中文；翻譯 API 指定繁體也會出現大陸用語；OpenCC `s2twp` 的用語詞庫會把醫學與一般用語改錯（`局部麻醉` → `區域性麻醉`） | ECDICT 建置時用 `s2tw` 只轉字形；ECDICT 與譯文都套用人工挑選的台灣用語對照表（見 3.3） |
 | 詞庫體積與匯入 | 不依詞頻篩選，體積較大；service worker 可能在匯入途中被回收 | 刪減欄位、分片、存 IndexedDB、`unlimitedStorage`；在 Options 頁面分批匯入並可續傳 |
 | Service Worker 休眠 | MV3 的 background 會被回收，全域變數會消失 | 狀態存進 storage；Pending Note 靠 `chrome.alarms` 定期重試 |
-| 網站樣式衝突 | 網站的 CSS 會影響小視窗 | 從階段 1 就使用 Shadow DOM |
+| 網站樣式衝突 | 網站的 CSS 會影響小視窗；網頁的 `<dialog>`、全螢幕元素或 z-index 會蓋住小視窗 | 從階段 1 就使用 Shadow DOM；小視窗是 `popover`，顯示時進入 top layer（小視窗顯示之後才開啟的 dialog 或全螢幕元素仍會蓋住它，重新觸發即可） |
+| 網頁開著 modal `<dialog>` | 小視窗畫在 dialog 上面，但 dialog 以外的元素（包括小視窗）都是 inert：看得到但無法點擊、捲動或選字 | 只顯示文字時影響不大；階段 2 加上發音、列入筆記按鈕時要處理（例如把外層元素暫時放進 dialog 裡） |
 | 網站內容安全政策 | 部分網站（例如 GitHub）可能擋掉在頁面裡播放的外部音檔 | 播放失敗就改用 `speechSynthesis`；若要保留真人發音，再考慮用 offscreen document 播放 |
 | PDF 論文 | Chrome 內建 PDF 檢視器無法注入 content script；文字層一行一個元素；不是所有 PDF 網址都看得出是 PDF | 內建 PDF.js 預建檢視器；PDF 專用的 Context 擷取；用 `HEAD` 請求確認類型 |
 | 無法注入的頁面 | `chrome://`、Chrome 線上應用程式商店；安裝前就開著的分頁 | 屬正常限制；舊分頁重新整理即可 |
@@ -520,30 +530,32 @@ v. 開處方；規定，指定
 
 ## 9. 測試清單
 
-- [ ] 一般新聞網站（如 BBC、NYTimes）
-- [ ] 學術或醫學網站（如 PubMed、NEJM）
-- [ ] 樣式複雜的網站（如 GitHub、Medium）
-- [ ] 含 iframe 的頁面
-- [ ] **Trigger**：沒按修飾鍵的選取不觸發；雙擊只觸發一次；按住 Option 雙擊連結文字不會下載、不會跳頁
+- [ ] 一般新聞網站（如 BBC、NYTimes）（階段 1 翻譯已驗證）
+- [ ] 學術或醫學網站（如 PubMed、NEJM）（階段 1 翻譯已驗證）
+- [ ] 樣式複雜的網站（如 GitHub、Medium）（階段 1 翻譯已驗證）
+- [ ] 含 iframe 的頁面（階段 1 翻譯已驗證）
+- [x] **Trigger**：沒按修飾鍵的選取不觸發；雙擊只觸發一次；按住 Option 雙擊連結文字不會下載、不會跳頁
 - [ ] **Trigger 設定**：切換成 Shift、Cmd、無，以及只勾選雙擊或只勾選拖曳；修飾鍵為「無」時，輸入框裡的選取不觸發
 - [ ] 右鍵選單與快捷鍵
 - [ ] **Excluded Site**：
-  - [ ] 網域本身、子網域、IP 位址都完全沒有反應
-  - [ ] 把已經開著的分頁的網站加進清單，不重新整理也立即失效
+  - [x] 網域本身、子網域、IP 位址都完全沒有反應
+  - [x] 把已經開著的分頁的網站加進清單，不重新整理也立即失效
   - [ ] 在 Excluded Site 上用右鍵選單與快捷鍵，不會送出任何請求（用開發人員工具的 Network 面板確認）
   - [ ] Excluded Site 上的 PDF 無法用內建檢視器查詢
-- [ ] 重新啟動瀏覽器、重新載入擴充套件後，content script 仍正常注入且沒有重複註冊的錯誤
-- [ ] 不含英文字母的選取（純中文、純數字）不產生 Lookup
+  - [ ] Options 清單：用注音輸入法打字時按 Enter 選字不會送出；移除後按「復原」放回原位，焦點回到那一筆；開兩個 Options 分頁，一邊新增或移除，另一邊同步顯示
+  - [ ] Options 清單用 VoiceOver 操作：輸入錯誤時會念出錯誤訊息，移除後焦點落在下一筆的移除按鈕
+- [x] 重新啟動瀏覽器、重新載入擴充套件後，content script 仍正常注入且沒有重複註冊的錯誤
+- [x] 不含英文字母的選取（純中文、純數字）不產生 Lookup
 - [ ] 變化形單字：`ran`、`children`、`better`、`studies`
 - [ ] 多個候選原形：`leaves`、`saw`；兩個詞條各自收錄時，Note 的 `lemma` 不同
 - [ ] 片語與縮寫：`take off`、`don't`、`e.g.`、`well-being`、`COVID-19`
 - [ ] 句首大寫的字（例如句首的 `Prescribed`）與句尾帶句點的字
 - [ ] 同一個字在同一段出現兩次，分別查詢時 Context 是各自的那一句
-- [ ] 連續快速查兩個字，彈窗顯示的是第二個字的結果
+- [x] 連續快速查兩個字，彈窗顯示的是第二個字的結果
 - [ ] 專有名詞與醫學術語：`hypertension`、`metformin`
-- [ ] 中文輸出皆為繁體台灣用語（例如「軟體」而非「软件」或「軟件」）：查 `software`、`video`、`aspirin` 的字典釋義，以及翻譯 "The server stores user information in memory."
-- [ ] 台灣用語轉換不改錯：翻譯 "The surgery was performed under local anesthesia."、"Exercise improves blood circulation."、"The study followed the standard surgical procedure."，譯文保留「局部麻醉」、「血液循環」、「手術程序」；查 `procedure`、`circulation`、`document` 的字典釋義保留「程序」、「循環」、「文件」
-- [ ] 長段落選取：超過 3,000 字元時截斷並顯示提示
+- [ ] 中文輸出皆為繁體台灣用語（例如「軟體」而非「软件」或「軟件」）：查 `software`、`video`、`aspirin` 的字典釋義，以及翻譯 "The server stores user information in memory."（階段 1 翻譯部分已驗證）
+- [ ] 台灣用語轉換不改錯：翻譯 "The surgery was performed under local anesthesia."、"Exercise improves blood circulation."、"The study followed the standard surgical procedure."，譯文保留「局部麻醉」、「血液循環」、「手術程序」；查 `procedure`、`circulation`、`document` 的字典釋義保留「程序」、「循環」、「文件」（階段 1 翻譯部分已驗證）
+- [x] 長段落選取：超過 3,000 字元時截斷並顯示提示
 - [ ] 翻譯備援：讓 Google 端點失敗時，自動改用 DeepL 並標示來源
 - [ ] 斷網時：ECDICT 仍可離線查詢；Free Dictionary 區塊安靜省略
 - [ ] 詞庫匯入：匯入途中關掉 Options 頁面，再開啟時從中斷處繼續；匯入完成前查單字會退回翻譯

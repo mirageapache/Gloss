@@ -1,0 +1,63 @@
+// 讀取彈窗狀態、找字的位置、模擬 Alt + 雙擊／拖曳。
+
+// 透過 CDP 讀 closed shadow root 裡的彈窗（DevTools 看得到 closed root）
+export async function popupState(page, frame = null) {
+  const cdp = await page.createCDPSession();
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+    const found = [];
+    (function walk(n) {
+      if (n.shadowRoots) for (const s of n.shadowRoots) found.push({ host: n, shadow: s });
+      for (const c of n.children || []) walk(c);
+      if (n.contentDocument) walk(n.contentDocument);
+      if (n.shadowRoots) for (const s of n.shadowRoots) walk(s);
+    })(root);
+    const mine = found.filter((f) => JSON.stringify(f.shadow).includes('"panel"'));
+    const out = [];
+    for (const f of mine) {
+      const panel = (function find(n) {
+        if (n.attributes && n.attributes.includes('panel')) return n;
+        for (const c of n.children || []) { const r = find(c); if (r) return r; }
+        return null;
+      })(f.shadow);
+      const { outerHTML } = await cdp.send('DOM.getOuterHTML', { nodeId: panel.nodeId });
+      let box = null;
+      try { box = (await cdp.send('DOM.getBoxModel', { nodeId: panel.nodeId })).model; } catch {}
+      const hidden = !box; // popover 關閉時 display: none，沒有版面框
+      out.push({ hidden, html: outerHTML, box });
+    }
+    return out;
+  } finally { await cdp.detach(); }
+}
+export const visible = (s) => s.filter((p) => !p.hidden);
+export const textOf = (p) => p.html.replace(/<[^>]+>/g, '');
+
+export async function center(page, selector, wordIndexFraction = 0.1) {
+  return page.$eval(selector, (el, f) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width * f, y: r.top + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  }, wordIndexFraction);
+}
+// 某個字的中心點（視窗座標）
+export async function wordPoint(target, selector, word) {
+  return target.$eval(selector, (el, word) => {
+    const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.data.includes(word)) || el.querySelector('*').firstChild;
+    const i = node.data.indexOf(word);
+    const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + word.length);
+    const b = r.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  }, word);
+}
+export async function altDoubleClick(page, x, y) {
+  await page.keyboard.down('Alt');
+  await page.mouse.click(x, y, { count: 2 });
+  await page.keyboard.up('Alt');
+}
+export async function altDrag(page, x1, y1, x2, y2) {
+  await page.keyboard.down('Alt');
+  await page.mouse.move(x1, y1); await page.mouse.down();
+  await page.mouse.move((x1 + x2) / 2, y1, { steps: 4 }); await page.mouse.move(x2, y2, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+}
+
