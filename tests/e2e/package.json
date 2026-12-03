@@ -1,0 +1,15 @@
+{
+  "name": "gloss-e2e",
+  "private": true,
+  "description": "Gloss 的瀏覽器端測試：用本機的 Chrome 載入擴充套件，模擬 Alt + 選取。擴充套件本身不依賴這裡的套件。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
+}
