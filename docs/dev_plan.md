@@ -381,15 +381,15 @@ v. 開處方；規定，指定
 
 ### 階段 4：使用體驗優化（約 2～3 天）
 
-- [ ] 小視窗位置自動避開視窗邊界
+- [x] 小視窗位置自動避開視窗邊界（下方放不下就改放上方；捲動時跟著選取範圍移動）
 - [ ] **Trigger 設定**：修飾鍵（Alt／Option、Shift、Cmd／Win、無；macOS 不提供 Ctrl）與手勢（雙擊、拖曳選取），含 Shift／Cmd 的副作用說明與可編輯區域的排除（見 4.1）
 - [ ] **右鍵選單**「翻譯選取文字」（`chrome.contextMenus`）
 - [ ] **快捷鍵**（`commands`）
 - [ ] **翻譯來源清單與依序備援**；彈窗標示實際使用的來源；加入 DeepL 作為第二順位
 - [ ] 查詢快取（見 4.7）
-- [ ] 載入中與錯誤狀態的提示
+- [x] 載入中與錯誤狀態的提示（回應超過 300 ms 才顯示「翻譯中」）
 - [ ] Options 頁面：Trigger、翻譯來源順序、API 金鑰
-- [ ] 深色模式
+- [x] 深色模式（小視窗跟著系統設定）
 
 ### 階段 5：PDF 檢視器（約 2～3 天）
 
@@ -489,7 +489,8 @@ v. 開處方；規定，指定
 | 簡繁體與台灣用語 | ECDICT 是簡體中文；翻譯 API 指定繁體也會出現大陸用語；OpenCC `s2twp` 的用語詞庫會把醫學與一般用語改錯（`局部麻醉` → `區域性麻醉`） | ECDICT 建置時用 `s2tw` 只轉字形；ECDICT 與譯文都套用人工挑選的台灣用語對照表（見 3.3） |
 | 詞庫體積與匯入 | 不依詞頻篩選，體積較大；service worker 可能在匯入途中被回收 | 刪減欄位、分片、存 IndexedDB、`unlimitedStorage`；在 Options 頁面分批匯入並可續傳 |
 | Service Worker 休眠 | MV3 的 background 會被回收，全域變數會消失 | 狀態存進 storage；Pending Note 靠 `chrome.alarms` 定期重試 |
-| 網站樣式衝突 | 網站的 CSS 會影響小視窗 | 從階段 1 就使用 Shadow DOM |
+| 網站樣式衝突 | 網站的 CSS 會影響小視窗；網頁的 `<dialog>`、全螢幕元素或 z-index 會蓋住小視窗 | 從階段 1 就使用 Shadow DOM；小視窗是 `popover`，顯示時進入 top layer（小視窗顯示之後才開啟的 dialog 或全螢幕元素仍會蓋住它，重新觸發即可） |
+| 網頁開著 modal `<dialog>` | 小視窗畫在 dialog 上面，但 dialog 以外的元素（包括小視窗）都是 inert：看得到但無法點擊、捲動或選字 | 只顯示文字時影響不大；階段 2 加上發音、列入筆記按鈕時要處理（例如把外層元素暫時放進 dialog 裡） |
 | 網站內容安全政策 | 部分網站（例如 GitHub）可能擋掉在頁面裡播放的外部音檔 | 播放失敗就改用 `speechSynthesis`；若要保留真人發音，再考慮用 offscreen document 播放 |
 | PDF 論文 | Chrome 內建 PDF 檢視器無法注入 content script；文字層一行一個元素；不是所有 PDF 網址都看得出是 PDF | 內建 PDF.js 預建檢視器；PDF 專用的 Context 擷取；用 `HEAD` 請求確認類型 |
 | 無法注入的頁面 | `chrome://`、Chrome 線上應用程式商店；安裝前就開著的分頁 | 屬正常限制；舊分頁重新整理即可 |

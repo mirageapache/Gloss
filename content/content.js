@@ -5,6 +5,8 @@
 (() => {
   // 雙擊時 mouseup 與 dblclick 會接連觸發；等這麼久再處理，兩個事件就合併成一次 Lookup。
   const TRIGGER_MERGE_MS = 50;
+  // 回應超過這麼久才顯示「翻譯中」，一般情況下不會閃一下。
+  const LOADING_DELAY_MS = 300;
 
   let mergeTimer = null;
   // 目前這次 Lookup 的 ID。收到回應時 ID 不同就丟棄，避免舊結果蓋掉新結果。
@@ -31,9 +33,14 @@
     return active instanceof HTMLInputElement && active.type === 'password';
   }
 
-  function selectionRect(selection) {
-    const rect = selection.getRangeAt(0).getBoundingClientRect();
-    return rect.width > 0 || rect.height > 0 ? rect : null;
+  // 小視窗的定位依據：回傳選取範圍目前在視窗中位置的函式，捲動時小視窗跟著移動。
+  // 輸入框裡的選取沒有可用的範圍位置，改用滑鼠位置，只跟著頁面捲動。
+  function anchorFor(selection, pointer) {
+    const range = selection.getRangeAt(0).cloneRange();
+    const rect = range.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) return () => range.getBoundingClientRect();
+    const { scrollX, scrollY } = window;
+    return () => new DOMRect(pointer.x - (window.scrollX - scrollX), pointer.y - (window.scrollY - scrollY), 0, 0);
   }
 
   // 關閉小視窗，並取消還沒送出或還在等回應的 Lookup。
@@ -64,31 +71,36 @@
     if (onExcludedSite) closePopup();
   }
 
-  async function startLookup(pointerRect) {
+  async function startLookup(pointer) {
     const selection = window.getSelection();
     const text = selection?.toString().trim() ?? '';
     // 不含英文字母的選取不產生 Lookup，也不送出任何訊息。
     if (!selection || selection.rangeCount === 0 || !hasEnglishLetter(text)) return;
     if (!selectionChangedSinceMouseDown || isPasswordFieldFocused()) return;
 
-    // 輸入框裡的選取沒有可用的範圍位置，改用滑鼠位置。
-    const anchorRect = selectionRect(selection) ?? pointerRect;
+    const getAnchorRect = anchorFor(selection, pointer);
     const requestId = `${Date.now()}-${++requestCounter}`;
     currentRequestId = requestId;
     GlossPopup.hide();
 
+    const loadingTimer = setTimeout(() => {
+      if (currentRequestId === requestId) GlossPopup.showLoading(getAnchorRect);
+    }, LOADING_DELAY_MS);
     const response = await sendToBackground({ type: 'lookup', requestId, text });
+    clearTimeout(loadingTimer);
     if (currentRequestId !== requestId) return;
 
     if (response === null) {
-      GlossPopup.showError(anchorRect, 'Gloss 已重新載入或停用，請重新整理這個分頁');
+      GlossPopup.showError(getAnchorRect, 'Gloss 已重新載入或停用，請重新整理這個分頁');
     } else if (response?.ok) {
-      GlossPopup.showTranslation(anchorRect, response.translation);
+      GlossPopup.showTranslation(getAnchorRect, response.translation);
     } else if (response?.error === 'translation-failed' || response?.error === 'internal') {
-      GlossPopup.showError(anchorRect, '翻譯失敗');
+      GlossPopup.showError(getAnchorRect, '翻譯失敗');
     } else {
-      // 'excluded' 或 'no-english'：完全沒有反應。
+      // 'excluded' 或 'no-english'：完全沒有反應（也收起可能已經出現的「翻譯中」）。
+      // 不用 closePopup：它會取消剛剛才觸發、還在合併等待中的下一次 Lookup。
       currentRequestId = null;
+      GlossPopup.hide();
       onExcludedSite = response?.error === 'excluded';
     }
   }
@@ -96,9 +108,9 @@
   function onTriggerGesture(event) {
     if (onExcludedSite || event.button !== 0 || !isTriggerModifierHeld(event)) return;
     if (GlossPopup.contains(event)) return;
-    const pointerRect = new DOMRect(event.clientX, event.clientY, 0, 0);
+    const pointer = { x: event.clientX, y: event.clientY };
     clearTimeout(mergeTimer);
-    mergeTimer = setTimeout(() => startLookup(pointerRect), TRIGGER_MERGE_MS);
+    mergeTimer = setTimeout(() => startLookup(pointer), TRIGGER_MERGE_MS);
   }
 
   document.addEventListener('mouseup', onTriggerGesture, true);
