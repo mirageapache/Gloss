@@ -14,6 +14,8 @@ const SUITES = [
   'regressions',
   'popup-ui',
   'options-page',
+  'dictionary-import',
+  'dictionary-lookup',
   'cold-start',
 ];
 

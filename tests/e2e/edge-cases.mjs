@@ -52,7 +52,7 @@ console.log('strict CSP page');
 
 console.log('Google unreachable → 翻譯失敗');
 {
-  const { browser } = await launch({ args: ['--host-resolver-rules=MAP translate.googleapis.com 127.0.0.1:9'] });
+  const { browser } = await launch({ args: ['--host-resolver-rules=MAP translate.googleapis.com 127.0.0.1:9'], dictionary: 'skip' });
   try {
     await sleep(1000);
     const page = await browser.newPage(); await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);

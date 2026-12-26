@@ -71,6 +71,7 @@
       border-radius: var(--radius-lg);
       background: var(--color-base);
     }
+    .card + .card { margin-top: var(--space-md); }
     .card h2 {
       margin: 0 0 var(--space-xs);
       font-size: var(--text-base);
@@ -305,6 +306,37 @@
     .status[data-state="error"] { color: var(--color-danger-text); }
     .status[data-state="saved"]::before { content: "✓" / ""; font-weight: var(--weight-bold); }
 
+    /* 匯入進度：Anchor UI 的 brand 色填滿、圓角軌道 */
+    .progress-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-ms);
+    }
+    progress {
+      flex: 1;
+      height: 8px;
+      border: 0;
+      border-radius: var(--radius-pill);
+      background: var(--color-surface);
+      box-shadow: inset 0 0 0 1px var(--color-border);
+      overflow: hidden;
+      appearance: none;
+    }
+    progress::-webkit-progress-bar { background: transparent; }
+    progress::-webkit-progress-value {
+      border-radius: var(--radius-pill);
+      background: var(--color-brand-600);
+      transition: width var(--transition-base);
+    }
+    .progress-count {
+      flex: none;
+      min-width: 4ch;
+      color: var(--color-text-muted);
+      font-size: var(--text-sm);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
     footer {
       margin-top: var(--space-lg);
       color: var(--color-text-muted);
@@ -314,12 +346,15 @@
 
     @media (prefers-reduced-motion: reduce) {
       .add-row input, .primary, .ghost, .remove { transition: none; }
+      progress::-webkit-progress-value { transition: none; }
       .primary:active, .ghost:active, .remove:active { transform: none; }
     }
     @media (forced-colors: active) {
       .primary, .ghost { border-color: ButtonText; }
       .remove:hover { border-color: Highlight; }
       .add-row input:focus { outline: 2px solid Highlight; outline-offset: 1px; }
+      progress { box-shadow: none; border: 1px solid CanvasText; }
+      progress::-webkit-progress-value { background: Highlight; }
     }
   </style>
 </head>
@@ -372,9 +407,23 @@
       </ul>
     </section>
 
+    <section class="card" aria-labelledby="dictionary-heading">
+      <h2 id="dictionary-heading">字典詞庫<small>ECDICT</small></h2>
+      <p class="description">查單字時用的英漢詞庫，匯入到這台電腦的瀏覽器裡，查詢時不需要連網。匯入完成前，單字與片語會改用翻譯。</p>
+      <div class="progress-row">
+        <progress id="dictionary-progress" aria-labelledby="dictionary-heading" max="1" value="0"></progress>
+        <span id="dictionary-count" class="progress-count"></span>
+      </div>
+      <div class="status-row">
+        <span id="dictionary-status" class="status" role="status" tabindex="-1"></span>
+        <button id="dictionary-retry" class="ghost" type="button" hidden>再試一次</button>
+      </div>
+    </section>
+
     <footer id="version"></footer>
   </main>
 
   <script type="module" src="options.js"></script>
+  <script type="module" src="dictionary.js"></script>
 </body>
 </html>

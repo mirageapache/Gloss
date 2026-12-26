@@ -46,7 +46,7 @@
 | Background Service Worker | 動態註冊 content script（排除 Excluded Site）、**每次請求再檢查一次 Excluded Site**、分類 Lookup、查詢 ECDICT、呼叫字典與翻譯 API、快取、右鍵選單、快捷鍵、送出 Pending Note |
 | Options 頁面 | Trigger 設定、Excluded Site 清單、ECDICT 詞庫匯入（含進度）、翻譯來源順序、API 金鑰、Notes System 連線設定與 Pending Note 狀態、AI 模型 |
 | PDF 檢視器頁面 | 內建 PDF.js 預建檢視器，讓 PDF 論文裡也能觸發 Lookup |
-| `chrome.storage` / IndexedDB | `storage.local` 存設定、金鑰、Pending Note 與詞庫匯入進度；`storage.session` 存查詢快取；IndexedDB 存 ECDICT 詞庫與詞形反查表 |
+| `chrome.storage` / IndexedDB | `storage.local` 存設定、金鑰與 Pending Note；`storage.session` 存查詢快取；IndexedDB 存 ECDICT 詞庫、詞形反查表與匯入進度 |
 
 ### 2.2 資料流程
 
@@ -87,7 +87,8 @@ gloss/
 │   ├── excluded.js            # Excluded Site 清單正規化、比對、轉成 excludeMatches
 │   ├── classify.js            # Lookup 分類：Word / Phrase / Passage
 │   ├── dictionary.js          # ECDICT 查詢、Free Dictionary API
-│   ├── lemmatizer.js          # 詞形還原（候選 Lemma）
+│   ├── ecdict-db.js           # ECDICT 的 IndexedDB（Options 頁面匯入、service worker 查詢共用）
+│   ├── lemmatizer.js          # 詞形還原的備援：字尾規則（見 4.3、ADR 0005）
 │   ├── translation/
 │   │   ├── index.js           # 翻譯來源清單與依序備援
 │   │   ├── google-gtx.js      # Google 非官方端點
@@ -96,8 +97,7 @@ gloss/
 │   ├── tw-usage.js            # 台灣用語轉換：依對照表做最長比對替換（見 3.3）
 │   ├── ai-explain.js          # AI 依上下文解釋（Claude）
 │   ├── notes-outbox.js        # Pending Note 暫存與送出
-│   ├── cache.js               # 查詢快取
-│   └── vendor/                # compromise（放進 repo，不從網路載入）
+│   └── cache.js               # 查詢快取
 ├── shared/
 │   └── anchor-tokens.js       # 設計 token（取自 Anchor UI；小視窗與 Options 共用，見 ADR 0003）
 ├── content/
@@ -129,7 +129,7 @@ gloss/
 
 本專案**不使用打包工具**，因此：
 
-- MV3 不能載入遠端程式碼，PDF.js 與 `compromise` 都直接放進 repo。
+- MV3 不能載入遠端程式碼，PDF.js 直接放進 repo。
 - Background 是 ES module（`"type": "module"`），可以用 `import`。但不要用 `import … with { type: 'json' }` 匯入 JSON：service worker 閒置被回收後會重新啟動失敗，所有訊息都收不到。擴充套件內的資料檔一律在第一次用到時用 `fetch` 讀取。
 - Content script 不能是 ES module：`shared/anchor-tokens.js`、`popup-ui.js` 和 `content.js` 是一般腳本，註冊時依這個順序列在 `js` 陣列裡，共用同一個全域範圍。
 
@@ -181,16 +181,18 @@ gloss/
 
 **ECDICT 的處理方式**（`build-ecdict.py`）：
 
-- **不依詞頻篩選**：只保留有中文釋義的詞條，並刪掉不需要的欄位，先求覆蓋率（研究文獻常有低頻字）。由腳本輸出實測大小，超過約 60 MB 才考慮篩選。
+- **不依詞頻篩選**：只保留有中文釋義的詞條，並刪掉不需要的欄位，先求覆蓋率（研究文獻常有低頻字）。保留的欄位是音標、中文釋義、詞形變化（`exchange`）與詞頻；英文釋義不保留（佔 14 MB），由 Free Dictionary API 補上（見 4.4）。由腳本輸出實測大小，超過約 60 MB 才考慮篩選。
 - **保留詞頻欄位**（`frq`，沒有時用 `bnc`）：候選 Lemma 排序要用（見 4.3）。
 - **繁體轉換**：中文欄位先用 OpenCC 的 `s2tw` 設定（簡體 → 台灣正體，**只轉字形**），再套用台灣用語對照表（見 3.3），建置時一次轉好，執行時不需要轉換。**不用 `s2twp`**：它內建的用語詞庫會把 `程序` 改成「程式」、`循環` 改成「迴圈」、`文件` 改成「檔案」，查 procedure、circulation、document 時會顯示錯的釋義。
 - **詞形反查表**：由 ECDICT 的 `exchange` 欄位與 `lemma.en.txt` 建立「變化形 → 候選 Lemma」對照表，輸出成 `lemmas.json`。
 - **分片輸出**：詞條切成每片數 MB 的 `part-NNN.json`，並產生 `index.json`（版本、分片清單、詞條總數），讓匯入可以分批進行並從中斷處續傳。
+- **輸出放進 repo**：`data/ecdict/` 跟著程式碼一起提交，clone 下來就能用，不需要在每台電腦上執行腳本（見 ADR 0004）。
 
 **詞庫匯入**（`options/ecdict-import.js`）：
 
-- 匯入在 **Options 頁面**執行，不在 service worker 裡做（service worker 隨時可能被回收，也沒有畫面可以顯示進度）。安裝後自動開啟 Options 頁面並開始匯入。
-- 一次匯入一個分片，每完成一片就把進度（詞庫版本、已完成的分片數）寫進 `storage.local`；頁面被關掉後，下次開啟從中斷處繼續。
+- 匯入在 **Options 頁面**執行，不在 service worker 裡做（service worker 隨時可能被回收，也沒有畫面可以顯示進度）。安裝後自動開啟 Options 頁面並開始匯入；更新擴充套件後詞庫版本變了，也會自動開啟。
+- 一次匯入一步（一個分片，最後是候選 Lemma 表）。進度（詞庫版本、已完成的步數）存在 IndexedDB，和這一步的資料在**同一個交易**裡寫入，資料庫被清掉時進度也跟著不見，兩者不會不一致；頁面被關掉後，下次開啟從中斷處繼續。`storage.local` 只用來把進度通知給其他 Options 分頁。
+- 多個 Options 分頁同時開著時，用 Web Locks 讓同一時間只有一個分頁在匯入。
 - 匯入完成前，Word 與 Phrase 一律退回翻譯，並在彈窗註明「詞庫尚未匯入完成」。
 
 ### 3.2 段落與片語（翻譯）
@@ -247,7 +249,7 @@ gloss/
 
 ### 4.2 Lookup 分類（只看內容，不看觸發方式）
 
-先把選取文字去除前後空白、把連續空白合併成一個，再以空白切成「字」。**不含任何英文字母（A–Z、a–z）的選取不產生 Lookup**，例如純中文或純數字。
+先把選取文字去除前後空白、把連續空白合併成一個，再以空白切成「字」；只有標點的片段（例如單獨的破折號、引號）不算一個字。**不含任何英文字母（A–Z、a–z）的選取不產生 Lookup**，例如純中文或純數字。
 
 | 種類 | 條件 | 處理 |
 |---|---|---|
@@ -258,21 +260,24 @@ gloss/
 Word 的細節：
 
 - 一個字可以包含內部的撇號、連字號、句點與數字，所以 `don't`、`well-being`、`e.g.`、`COVID-19` 都是 Word。
-- 查字典前先去掉前後的引號、括號、逗號等標點，再依序嘗試：**原樣 → 去掉結尾句點 → 全部轉小寫**（處理句尾的字與句首大寫的字）。都查不到才進入詞形還原與翻譯。
+- 查字典前先去掉前後的引號、括號、逗號等標點，再依序嘗試：**去掉結尾句點 → 原樣 → 全部轉小寫**（處理句尾的字與句首大寫的字；結尾的句點多半是句號，先去掉，句尾的 `in.`、`No.` 才不會查到「英寸」、「號碼」這類縮寫詞條；`e.g.`、`U.S.` 這類字中間也有句點的縮寫則先試原樣），所有格（`doctor's`）最後再試去掉 `'s`。`C++`、`.NET`、`-ing` 這類字本身的符號保留；彎引號的撇號換成直撇號。Phrase 整串查 ECDICT 時也用同樣的寫法。都查不到才進入詞形還原與翻譯。
 
 ### 4.3 詞形還原（Lemma）
 
 - 由詞形反查表取得**候選 Lemma，最多顯示 2 個**。例如 `leaves` 的候選是 leaf 與 leave，`saw` 的候選是 saw 與 see。
-- **候選的組成**：反查表列出的 Lemma；原字本身如果也是原形（在 ECDICT 有自己的詞形變化，或沒有 `0:` 原形標記），也算一個候選。
-- **排序**：依 ECDICT 詞頻由高到低，取前 2 個。
+- **候選的組成**：反查表列出的 Lemma；原字本身如果也是原形（在 ECDICT 有自己的詞形變化，或沒有 `0:` 原形標記），或釋義裡有自己的形容詞、副詞意思（`a.`、`adj.`、`adv.`），也算一個候選。例如 `left` 的候選是 leave 與 left（左邊的），`used` 是 use 與 used（二手的）。名詞意思不算，否則 `doctors` 這類複數會重複列出自己。
+- **排序**：依 ECDICT 詞頻由高到低（詞頻排名用 `frq`，沒有時用 `bnc`；沒有詞頻的排最後，同名次依字母），取前 2 個。
+- **在建置時算好**：`build-ecdict.py` 把每個字的候選（已排序、最多 2 個）寫進 `lemmas.json`，key 是小寫的字，比對不分大小寫（`polished` 的候選是只有大寫詞條的 `Polish`）。不在表裡的字，候選就是它自己。判斷原形時不算指回自己的變化形（`prescribed` 的 `d:prescribed`）。
+- `lemma.en.txt` 只用來補 ECDICT 沒有標出原形的字；字本身在 ECDICT 是原形時不採用，否則會出現 `they → it`、`princess → princes` 這類錯誤的候選。
 - 不硬選一個；要判斷語境中是哪一個意思，交給 AI 解釋。每個候選在彈窗裡是獨立的詞條，各有自己的「列入筆記」按鈕（見第 6 節）。
-- 反查表查不到時，用 `compromise` 函式庫備援；還是查不到就直接查原字，最後退回翻譯。
+- 反查表裡沒有的字，先查原字；原字也查不到，才用字尾規則（`-s`、`-es`、`-ies` → `-y`、`-ed`、`-d`、`-ing`、重複子音）猜原形，只採用 ECDICT 裡有的原形，彈窗註明「依字尾推測的原形」；都查不到就退回翻譯。不用 `compromise`：service worker 啟動時就得載入它，實測多救回的字和字尾規則差不多（見 ADR 0005）。
 
 ### 4.4 Word 彈窗分段顯示
 
 1. ECDICT 結果（中文釋義、音標、詞性、詞形變化）**立即顯示**（`lookup` 訊息的回應）。
 2. Free Dictionary API 的英文定義、例句、同義詞、音檔由第二個訊息（`enrich`）取得，載入後**再補上**；失敗就安靜地省略，不影響已顯示的內容。
-3. 發音：優先播放音檔；沒有音檔、或音檔播放失敗時（有些網站的內容安全政策會擋掉外部音檔），改用 `speechSynthesis`（語言設為 `en-US`）。
+3. 詞性取自中文釋義開頭的 `n.`、`v.`、`a.` 等標記（ECDICT 的 `pos` 欄位在保留的詞條裡都是空的）。
+4. 發音：優先播放音檔；沒有音檔、或音檔播放失敗時（有些網站的內容安全政策會擋掉外部音檔），改用 `speechSynthesis`（語言設為 `en-US`）。
 
 ### 4.5 Context（語境）擷取
 
@@ -341,18 +346,19 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 ### 階段 2：單字字典模式（約 1～2 天）
 
-- [ ] Lookup 分類：Word / Phrase / Passage（見 4.2）
-- [ ] 撰寫 `build-ecdict.py`：
-  - [ ] 只保留有中文釋義的詞條，刪掉不需要的欄位（保留詞頻），不依詞頻篩選
-  - [ ] 用 OpenCC `s2tw` 把中文欄位轉成繁體，再套用 `data/tw-phrases.json`（見 3.1、3.3）
-  - [ ] 由 `exchange` 欄位與 `lemma.en.txt` 建立詞形反查表
-  - [ ] 輸出分片與 `index.json`，並印出實測大小（超過約 60 MB 再討論是否篩選）
-- [ ] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
-- [ ] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
-- [ ] Phrase 先整串查 ECDICT，查不到再翻譯
+- [x] Lookup 分類：Word / Phrase / Passage（見 4.2）
+- [x] 撰寫 `build-ecdict.py`（實測 770,238 筆、53 MB，不需篩選）：
+  - [x] 只保留有中文釋義的詞條，刪掉不需要的欄位（保留詞頻），不依詞頻篩選
+  - [x] 用 OpenCC `s2tw` 把中文欄位轉成繁體，再套用 `data/tw-phrases.json`（見 3.1、3.3）
+  - [x] 由 `exchange` 欄位與 `lemma.en.txt` 建立詞形反查表
+  - [x] 輸出分片與 `index.json`，並印出實測大小（超過約 60 MB 再討論是否篩選）
+  - [x] 附上 ECDICT 的 MIT 授權聲明（見 ADR 0004）
+- [x] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
+- [x] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
+- [x] Phrase 先整串查 ECDICT，查不到再翻譯
 - [ ] Word 彈窗分段顯示：`lookup` 回應先顯示 ECDICT，`enrich` 回應後補 Free Dictionary（見 4.4）
 - [ ] 發音：優先播放音檔，沒有音檔或播放失敗時改用 `speechSynthesis`
-- [ ] 查無資料時退回翻譯
+- [x] 查無資料時退回翻譯
 
 **小視窗呈現範例**：
 
@@ -492,7 +498,7 @@ v. 開處方；規定，指定
 | 修飾鍵衝突 | macOS 上 Ctrl + 點擊等於右鍵；各修飾鍵點連結都有預設行為；Shift、Cmd 另有副作用 | macOS 不提供 Ctrl；按住修飾鍵時攔截連結的預設行為；Options 註明副作用，預設用 Alt／Option |
 | 重複註冊 content script | 動態註冊會跨工作階段保留，重複註冊同一個 ID 會出錯 | 只在安裝與清單變更時處理；先查詢，已存在就更新 |
 | 分段回傳 | 一個訊息只能回應一次；連續查詢時舊回應可能蓋掉新結果 | `lookup` 與 `enrich` 兩個訊息；用 requestId 丟棄過期的回應 |
-| 詞形變化 | 變化形查不到字典 | 詞形反查表 → `compromise` → 原字 → 翻譯 |
+| 詞形變化 | 變化形查不到字典 | 詞形反查表 → 原字 → 字尾規則 → 翻譯 |
 | 一字多個原形 | `leaves`、`saw` 等無法在沒有語境下判斷 | 列出最多 2 個候選（依詞頻排序），各自可收錄；需要時交給 AI 解釋 |
 | 簡繁體與台灣用語 | ECDICT 是簡體中文；翻譯 API 指定繁體也會出現大陸用語；OpenCC `s2twp` 的用語詞庫會把醫學與一般用語改錯（`局部麻醉` → `區域性麻醉`） | ECDICT 建置時用 `s2tw` 只轉字形；ECDICT 與譯文都套用人工挑選的台灣用語對照表（見 3.3） |
 | 詞庫體積與匯入 | 不依詞頻篩選，體積較大；service worker 可能在匯入途中被回收 | 刪減欄位、分片、存 IndexedDB、`unlimitedStorage`；在 Options 頁面分批匯入並可續傳 |
@@ -581,4 +587,3 @@ v. 開處方；規定，指定
 - PDF.js：https://mozilla.github.io/pdf.js/
 - Merriam-Webster Developer Center：https://dictionaryapi.com
 - Datamuse API：https://www.datamuse.com/api
-- compromise（NLP 函式庫）：https://github.com/spencermountain/compromise
