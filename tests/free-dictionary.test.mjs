@@ -98,6 +98,19 @@ test('parseFreeDictionary：錄音以美式優先，其次英式、澳洲', () =
   assert.equal(parseFreeDictionary([{ phonetics }], 'run').phonetic, 'ɹʊn');
 });
 
+test('parseFreeDictionary：有 Commons 出處的錄音優先於沒有的，口音其次', () => {
+  // 沒有出處的只能靠 Free Dictionary 自己的音檔網址，目前都下載不到
+  const phonetics = [
+    { audio: `${AUDIO}x-au.mp3`, sourceUrl: `${COMMONS}7` },
+    { audio: `${AUDIO}x-uk.mp3`, sourceUrl: `${COMMONS}5` },
+    { audio: `${AUDIO}x-us.mp3` },
+  ];
+  assert.deepEqual(parseFreeDictionary([{ phonetics }], 'x').audio, { url: `${AUDIO}x-uk.mp3`, commonsPageId: 5 });
+  // 都沒有出處時照口音挑
+  const withoutSource = phonetics.map(({ audio }) => ({ audio }));
+  assert.deepEqual(parseFreeDictionary([{ phonetics: withoutSource }], 'x').audio, { url: `${AUDIO}x-us.mp3` });
+});
+
 test('parseFreeDictionary：出處不是 Commons 的檔案頁面時不帶 commonsPageId', () => {
   for (const sourceUrl of [undefined, '', 'not a url', 'http://commons.wikimedia.org/w/index.php?curid=5', 'https://evil.example/w/index.php?curid=5', `${COMMONS}abc`, `${COMMONS}0`]) {
     const parsed = parseFreeDictionary([{ phonetics: [{ audio: `${AUDIO}leaf-us.mp3`, sourceUrl }] }], 'leaf');

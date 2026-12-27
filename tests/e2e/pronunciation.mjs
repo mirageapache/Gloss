@@ -22,12 +22,13 @@ try {
   await inContentScript(`
     globalThis.__spoken = [];
     globalThis.__speechEvents = [];
+    globalThis.__speechLog = [];
     const realSpeak = speechSynthesis.speak.bind(speechSynthesis);
     speechSynthesis.speak = (utterance) => {
       utterance.volume = 0;
       __spoken.push({ text: utterance.text, lang: utterance.lang, voice: utterance.voice?.name ?? null, local: utterance.voice?.localService ?? null });
-      for (const type of ['start', 'end']) utterance.addEventListener(type, () => __speechEvents.push(type));
-      utterance.addEventListener('error', (event) => __speechEvents.push('error:' + event.error));
+      for (const type of ['start', 'end']) utterance.addEventListener(type, () => { __speechEvents.push(type); __speechLog.push(type + ':' + utterance.text); });
+      utterance.addEventListener('error', (event) => { __speechEvents.push('error:' + event.error); __speechLog.push('error:' + utterance.text); });
       realSpeak(utterance);
     };
   `);
@@ -110,6 +111,46 @@ try {
   // 第一次按下時語音清單可能還沒載入；等它載入再念，前後兩次才會是同一個語音。
   check('first and second click use the same voice', said[0]?.voice === said[1]?.voice, `${said[0]?.voice} / ${said[1]?.voice}`);
 
+  console.log('pressing quickly');
+  // 第一個字還沒開始念就按第二顆：取消之後馬上念的話，Chrome 會把第二句一起丟掉，之後幾次也都沒聲音
+  if (events.includes('start')) {
+    const rounds = [];
+    for (let round = 0; round < 4; round++) {
+      await inContentScript('__speechLog.length = 0');
+      await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+      await sleep(15);
+      await page.mouse.click(buttons[1].center.x, buttons[1].center.y);
+      let log = [];
+      for (let i = 0; i < 60; i++) {
+        log = await inContentScript('__speechLog');
+        if (log.includes('end:prescribed')) break;
+        await sleep(50);
+      }
+      rounds.push(log);
+    }
+    check('the last pressed entry is always spoken', rounds.every((log) => log.includes('start:prescribed') && log.includes('end:prescribed') && !log.includes('end:prescribe')), JSON.stringify(rounds));
+    const [first, second] = await popupElements(page, 'speak');
+    check('no button is left active', !first.attributes.class.includes('is-speaking') && !second.attributes.class.includes('is-speaking'));
+
+    // 網頁自己在念的語音：關閉小視窗（使用者在網頁上點一下）不能把它停掉
+    await page.evaluate(() => {
+      window.__pageSpeech = [];
+      const utterance = new SpeechSynthesisUtterance('one two three four five six seven eight nine ten eleven twelve');
+      utterance.volume = 0;
+      utterance.lang = 'en-US';
+      for (const type of ['start', 'end', 'error']) utterance.addEventListener(type, (event) => window.__pageSpeech.push(type + (event.error ? ':' + event.error : '')));
+      window.__pageUtterance = utterance;
+      speechSynthesis.speak(utterance);
+    });
+    for (let i = 0; i < 40 && !(await page.evaluate(() => window.__pageSpeech)).includes('start'); i++) await sleep(50);
+    await page.mouse.click(900, 780);
+    await sleep(400);
+    const pageSpeech = await page.evaluate(() => window.__pageSpeech);
+    check("closing the popup leaves the page's own speech alone", visible(await popupState(page)).length === 0 && pageSpeech.includes('start') && !pageSpeech.some((e) => e.startsWith('error')), JSON.stringify(pageSpeech));
+    await page.evaluate(() => speechSynthesis.cancel());
+    await sleep(300);
+  }
+
   console.log('modal dialog on the page');
   await page.mouse.click(900, 780);
   await page.evaluate(() => {
@@ -165,6 +206,71 @@ try {
   await sleep(300);
   p = await lookup('#p1', 'antibiotics');
   check('after the dialog closes, the popup works on the page again', !!p && (await dialogState()).children === 1, JSON.stringify(await dialogState()));
+
+  console.log('popover and light-dismiss dialog on the page');
+  // 瀏覽器會在點到外面時關掉這兩種元素（light dismiss）；小視窗要放進它們裡面，按發音按鈕才不會把它們關掉
+  const lookupIn = async (selector, word) => {
+    const c = await wordPoint(page, selector, word);
+    await altDoubleClick(page, c.x, c.y);
+    for (let i = 0; i < 60; i++) {
+      const s = visible(await popupState(page))[0];
+      if (s && textOf(s).includes('ECDICT')) return s;
+      await sleep(50);
+    }
+    return null;
+  };
+  await page.mouse.click(900, 780);
+  await page.evaluate(() => {
+    const pop = document.createElement('div');
+    pop.id = 'pop';
+    pop.popover = 'auto';
+    pop.innerHTML = '<p id="pp" style="margin:0">Chronic hypertension needs treatment.</p>';
+    pop.style.cssText = 'margin:120px auto auto 40px;padding:4px;width:400px';
+    document.body.append(pop);
+    pop.showPopover();
+  });
+  await sleep(200);
+  const popoverState = () => page.evaluate(() => { const e = document.getElementById('pop'); return { open: e.matches(':popover-open'), children: e.children.length }; });
+  p = await lookupIn('#pp', 'hypertension');
+  check('popup shown for a selection inside a page popover', !!p && (await popoverState()).open, JSON.stringify(await popoverState()));
+  check('popup host is inside the popover while shown', (await popoverState()).children === 2, JSON.stringify(await popoverState()));
+  buttons = await popupElements(page, 'speak');
+  const popoverBox = await page.evaluate(() => { const r = document.getElementById('pop').getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+  let spokenBefore = (await spoken()).length;
+  await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+  await sleep(300);
+  check('speak button outside the popover box works and keeps the popover open', (buttons[0].center.y > popoverBox.bottom || buttons[0].center.y < popoverBox.top) && (await spoken()).length === spokenBefore + 1 && (await popoverState()).open, JSON.stringify([await popoverState(), buttons[0].center, popoverBox]));
+  const inside = await wordPoint(page, '#pp', 'Chronic');
+  await page.mouse.click(inside.x, inside.y);
+  await sleep(300);
+  check('closing the popup moves the host back out of the popover', visible(await popupState(page)).length === 0 && (await popoverState()).children === 1 && (await popoverState()).open, JSON.stringify(await popoverState()));
+  await page.evaluate(() => document.getElementById('pop').remove());
+
+  if (await page.evaluate(() => 'closedBy' in HTMLDialogElement.prototype)) {
+    await page.evaluate(() => {
+      const d = document.createElement('dialog');
+      d.id = 'dlg2';
+      d.setAttribute('closedby', 'any');
+      d.innerHTML = '<p id="dp2" style="margin:0">The patient has diabetes.</p>';
+      d.style.cssText = 'margin:120px auto auto 40px;padding:4px;width:400px';
+      document.body.append(d);
+      d.show();
+    });
+    await sleep(200);
+    const dialog2 = () => page.evaluate(() => { const d = document.getElementById('dlg2'); return { open: d.open, children: d.children.length }; });
+    p = await lookupIn('#dp2', 'diabetes');
+    check('popup host is inside a non-modal closedby="any" dialog', !!p && (await dialog2()).children === 2 && (await dialog2()).open, JSON.stringify(await dialog2()));
+    buttons = await popupElements(page, 'speak');
+    spokenBefore = (await spoken()).length;
+    await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+    await sleep(300);
+    check('speak button keeps the closedby="any" dialog open', (await spoken()).length === spokenBefore + 1 && (await dialog2()).open, JSON.stringify(await dialog2()));
+    await page.evaluate(() => document.getElementById('dlg2').remove());
+  } else {
+    console.log('    這個 Chrome 不支援 <dialog closedby>，略過');
+  }
+  await page.mouse.click(900, 780);
+  await sleep(300);
 
   check('no page errors', pageErrors.length === 0, JSON.stringify(pageErrors));
   check('no SW errors', swErrors.length === 0, JSON.stringify(swErrors));

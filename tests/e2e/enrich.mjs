@@ -65,6 +65,16 @@ try {
   const spy = `
     globalThis.__recordings = [];
     globalThis.__spoken = [];
+    globalThis.__stops = 0;
+    // __blockAudio 設成 true：音訊輸出一直沒有啟動（例如輸出裝置還沒醒）
+    globalThis.__blockAudio = false;
+    const RealAudioContext = AudioContext;
+    globalThis.AudioContext = class extends RealAudioContext {
+      get state() { return __blockAudio ? 'suspended' : super.state; }
+      resume() { return __blockAudio ? new Promise(() => {}) : super.resume(); }
+    };
+    const realStop = AudioBufferSourceNode.prototype.stop;
+    AudioBufferSourceNode.prototype.stop = function (...args) { __stops++; return realStop.apply(this, args); };
     const realStart = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       __recordings.push({ duration: this.buffer.duration, state: this.context.state });
@@ -166,6 +176,56 @@ try {
   await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
   for (let i = 0; i < 40 && (await spoken()).length < spokenBefore + 2; i++) await sleep(50);
   check('after a failure the entry goes straight to speech synthesis', (await spoken()).length === spokenBefore + 2 && (await callsOf('commons-api')).length === failedDownloads, JSON.stringify(await spoken()));
+
+  console.log('popup: closing while a recording loads or plays');
+  const openPrescribed = async () => {
+    await trigger(page, '#p1', 'prescribed');
+    await popupWhen(page, (t) => t.includes('Free Dictionary'));
+    return popupElements(page, 'speak');
+  };
+  const heard = async () => ({ recordings: (await recordings()).length, spoken: (await spoken()).length });
+  await sources.set({ entries: ENTRIES, audio: silentWav(), audioDelay: 700 });
+  buttons = await openPrescribed();
+  let heardBefore = await heard();
+  await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+  await sleep(150);
+  await page.keyboard.press('Escape');
+  await sleep(1400);
+  check('popup closed while the recording downloads: nothing is heard afterwards', JSON.stringify(await heard()) === JSON.stringify(heardBefore), JSON.stringify([heardBefore, await heard()]));
+  buttons = await openPrescribed();
+  await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+  await sleep(150);
+  await trigger(page, '#p1', 'antibiotics');
+  await popupWhen(page, (t) => t.includes('抗生素'));
+  await sleep(1400);
+  check('another Lookup while the recording downloads: the old word is not heard', JSON.stringify(await heard()) === JSON.stringify(heardBefore), JSON.stringify([heardBefore, await heard()]));
+  await sources.set({ entries: ENTRIES, audio: silentWav(3) });
+  buttons = await openPrescribed();
+  const stopsBefore = await inContentScript('__stops');
+  await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+  for (let i = 0; i < 40 && (await recordings()).length === heardBefore.recordings; i++) await sleep(50);
+  await sleep(200);
+  await page.keyboard.press('Escape');
+  await sleep(200);
+  check('popup closed while the recording plays: playback stops', (await recordings()).length === heardBefore.recordings + 1 && (await inContentScript('__stops')) === stopsBefore + 1, JSON.stringify([await recordings(), await inContentScript('__stops')]));
+
+  console.log('popup: audio output slow to start');
+  await sources.set({ entries: ENTRIES, audio: silentWav() });
+  buttons = await openPrescribed();
+  heardBefore = await heard();
+  await inContentScript('__blockAudio = true');
+  await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+  for (let i = 0; i < 60 && (await spoken()).length === heardBefore.spoken; i++) await sleep(50);
+  check('output not started in time → speech synthesis this once', (await spoken()).at(-1) === 'prescribe' && (await spoken()).length === heardBefore.spoken + 1 && (await recordings()).length === heardBefore.recordings, JSON.stringify(await heard()));
+  for (let i = 0; i < 60 && (await popupElements(page, 'speak'))[0].attributes.class.includes('is-speaking'); i++) await sleep(50);
+  buttons = await popupElements(page, 'speak');
+  check('the recording is kept for the next press', buttons[0].attributes.title === '播放發音（真人錄音）', JSON.stringify(buttons[0].attributes));
+  await inContentScript('__blockAudio = false');
+  const downloadsBefore = (await callsOf('commons-file')).length;
+  await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
+  for (let i = 0; i < 40 && (await recordings()).length === heardBefore.recordings; i++) await sleep(50);
+  check('next press plays the recording, without downloading again', (await recordings()).length === heardBefore.recordings + 1 && (await spoken()).length === heardBefore.spoken + 1 && (await callsOf('commons-file')).length === downloadsBefore, JSON.stringify(await heard()));
+  await sleep(500);
 
   console.log('popup: stale and missing answers');
   // 還在等 prescribed 的補充內容時改查別的字：遲到的回應不能加到新的小視窗上

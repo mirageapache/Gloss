@@ -295,7 +295,11 @@ Word 的細節：
 4. 發音：每個詞條的音標旁有一顆發音按鈕，念的是該詞條的 Lemma。優先播放真人錄音；沒有錄音、或下載、解碼、播放失敗時，改用 `speechSynthesis`（語言設為 `en-US`），同一個小視窗裡這個詞條之後也都用語音合成。錄音的出處來自 `enrich`，在那之前一律用語音合成。按鈕的提示文字在有錄音時是「播放發音（真人錄音）」。
    - **錄音由 background 下載、content script 用 Web Audio 播放**（見 [ADR 0006](adr/0006-recordings-via-background-and-web-audio.md)）：按下按鈕時才送 `pronunciation` 訊息，background 回傳音檔內容。不在網頁裡用網址載入音檔，所以網站的內容安全政策擋不到，請求也不會帶上網頁的來源。
    - **檔案取自 Wikimedia Commons**：Free Dictionary 回應裡的音檔網址（`api.dictionaryapi.dev/media/…`）在 2026 年 12 月實測全部回應 404；它同時註明錄音出自 Commons 的哪個檔案頁面，先向 Commons 的 API 查出檔案網址再下載。Free Dictionary 的音檔網址留作備援。
-   - 有多段錄音時美式優先，其次英式、澳洲。
+   - 有多段錄音時，先挑有註明 Commons 出處的（沒有出處的目前下載不到），其次美式優先，再來是英式、澳洲。
+   - 下載有 4 秒的期限（各個出處共用），超過就改用語音合成。background 只連 Commons 與 Free Dictionary 這兩個出處，不跟著轉址走。
+   - 音訊輸出沒有及時啟動（例如待機中的藍牙耳機，最多等 1.5 秒）時，只有這一次改用語音合成，錄音留著下次再播。
+   - 小視窗關閉或改顯示別的內容時，正在念的停掉，還在下載的也不再播放。只取消自己念的那一句：網頁自己正在念的語音不受影響。
+   - 念到一半（或還沒開始念）又按另一顆時，等被取消的那一句回報結束再念下一句；取消之後馬上念的話，Chrome 會把新的那一句一起丟掉。
 5. 語音合成用的語音：**本機的英文語音優先**（美式優先），沒有才用遠端的英文語音。遠端語音（Chrome 內建的「Google US English」等）會把要念的字送到 Google 的語音服務；只裝了中文語音的 Windows 沒有本機英文語音，會走這條路。不指定語音的話，預設語音是中文的電腦會用中文語音念英文。macOS 內建本機英文語音。本機的 `en-US` 語音裡混有 macOS 的特效語音（Albert、Bells、Zarvox 等），API 沒有欄位可以分辨，照名稱排到正常語音之後，並優先用 Samantha。語音清單是非同步載入的：按下時清單還是空的就先等 `voiceschanged`（最多 500 ms）再念，前後才會是同一個語音。
 
 ### 4.5 Context（語境）擷取
@@ -527,6 +531,7 @@ v. 開處方；規定，指定
 | Service Worker 休眠 | MV3 的 background 會被回收，全域變數會消失 | 狀態存進 storage；Pending Note 靠 `chrome.alarms` 定期重試 |
 | 網站樣式衝突 | 網站的 CSS 會影響小視窗；網頁的 `<dialog>`、全螢幕元素或 z-index 會蓋住小視窗 | 從階段 1 就使用 Shadow DOM；小視窗是 `popover`，顯示時進入 top layer（小視窗顯示之後才開啟的 dialog 或全螢幕元素仍會蓋住它，重新觸發即可） |
 | 網頁開著 modal `<dialog>` | 小視窗畫在 dialog 上面，但 dialog 以外的元素（包括小視窗）都是 inert：看得到但無法點擊、捲動或選字 | 選取在 modal dialog 裡時，把小視窗的外層元素放進那個 dialog，關閉小視窗時搬回 `<html>` 底下（多一個子元素可能影響網頁的 `:last-child` 之類的樣式，所以不留在裡面） |
+| 網頁的 popover 與 `<dialog closedby="any">` | 點在它們外面，瀏覽器會自動把它們關掉（light dismiss）；這不是網頁的事件監聽器，小視窗擋下事件也沒用，按發音按鈕會把網頁的 popover 關掉 | 選取在開著的 popover（`auto`、`hint`）或 `closedby="any"` 的 dialog 裡時，同樣把小視窗的外層元素放進去，關閉時搬回 |
 | 小視窗的事件傳到網頁 | 網頁常用「點在 dialog 的範圍外就關閉」的寫法，小視窗多半畫在範圍外，按小視窗裡的按鈕會把網頁的 dialog 關掉；網頁的快捷鍵也可能被觸發 | 小視窗裡的滑鼠與鍵盤事件不往網頁傳（`stopPropagation`）；按鈕按下時不搶走焦點，網頁的選取維持原狀 |
 | 網站內容安全政策 | 部分網站（例如 GitHub）會擋掉在頁面裡用網址載入的音檔 | 錄音由 background 下載，content script 用 Web Audio 播放已經在記憶體裡的內容，不受 `media-src` 限制（見 ADR 0006）；播放失敗就改用 `speechSynthesis` |
 | Free Dictionary 的音檔失效 | API 回應裡的音檔網址全部回應 404（2026 年 12 月實測） | 改向錄音的出處 Wikimedia Commons 下載，原本的網址留作備援；都失敗就用語音合成 |

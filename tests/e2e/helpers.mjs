@@ -145,12 +145,13 @@ export function silentWav(seconds = 0.3) {
 //   entries   { 字: Free Dictionary 的回應（陣列） }，沒列到的字回應 404（查不到）
 //   audio     發音錄音的內容（base64）；null 表示 Commons 與 Free Dictionary 都下載不到
 //   delay     Free Dictionary 回應前等多久（毫秒）
+//   audioDelay  下載錄音前等多久（毫秒）
 //   passthrough  true 表示全部照常送出（真的連到這兩個服務）
 // calls() 回傳到目前為止被攔下的請求：[{ kind: 'entries' | 'commons-api' | 'commons-file' | 'fd-audio', detail }]
 // service worker 重新啟動後替身就不見了；launch() 預設讓 DevTools 連著 worker，它不會閒置停止。
 export async function stubEnrichSources(worker, initial = {}) {
   const set = (config) => worker.evaluate((config) => {
-    globalThis.__enrichStub.config = { entries: {}, audio: null, delay: 0, passthrough: false, ...config };
+    globalThis.__enrichStub.config = { entries: {}, audio: null, delay: 0, audioDelay: 0, passthrough: false, ...config };
   }, config);
   await worker.evaluate(() => {
     const stub = (globalThis.__enrichStub = { config: {}, calls: [] });
@@ -158,7 +159,7 @@ export async function stubEnrichSources(worker, initial = {}) {
     const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     globalThis.fetch = async (input, ...rest) => {
       const url = String(input);
-      const { entries, audio, delay, passthrough } = stub.config;
+      const { entries, audio, delay, audioDelay, passthrough } = stub.config;
       const kind =
         url.startsWith('https://api.dictionaryapi.dev/api/v2/entries/en/') ? 'entries'
         : url.startsWith('https://commons.wikimedia.org/w/api.php') ? 'commons-api'
@@ -175,6 +176,7 @@ export async function stubEnrichSources(worker, initial = {}) {
           ? new Response(JSON.stringify(entries[detail]), { headers: { 'content-type': 'application/json' } })
           : new Response(JSON.stringify({ title: 'No Definitions Found' }), { status: 404 });
       }
+      if (audioDelay && kind !== 'commons-file') await new Promise((resolve) => setTimeout(resolve, audioDelay));
       if (!audio || kind === 'fd-audio') return new Response('<html>404</html>', { status: 404, headers: { 'content-type': 'text/html' } });
       if (kind === 'commons-api') {
         const info = { url: 'https://upload.wikimedia.org/wikipedia/commons/test/En-us-test.wav', mime: 'audio/wav', size: bytes(audio).length };

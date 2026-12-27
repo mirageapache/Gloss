@@ -49,13 +49,16 @@ function accentRank(audioUrl) {
 }
 
 // 挑一段錄音。回傳 { url, commonsPageId? }（怎麼下載見 pronunciation.js），沒有錄音時回傳 null。
+// 先挑有註明 Commons 出處的：沒有出處的只能靠 Free Dictionary 自己的音檔網址，而那些網址目前都下載不到
+// （ADR 0006），挑到它等於沒有錄音。其次才看口音。
 function pickAudio(phonetics) {
   const candidates = phonetics
     .map((phonetic) => ({ url: text(phonetic?.audio), pageId: commonsPageId(text(phonetic?.sourceUrl)) }))
     .filter((candidate) => candidate.url !== '');
   if (candidates.length === 0) return null;
-  // sort 是穩定的：口音相同時維持 API 回傳的順序。
-  const [best] = candidates.sort((a, b) => accentRank(a.url) - accentRank(b.url));
+  const rank = (candidate) => (candidate.pageId === null ? 10 : 0) + accentRank(candidate.url);
+  // sort 是穩定的：條件相同時維持 API 回傳的順序。
+  const [best] = candidates.sort((a, b) => rank(a) - rank(b));
   return { url: best.url, ...(best.pageId !== null && { commonsPageId: best.pageId }) };
 }
 

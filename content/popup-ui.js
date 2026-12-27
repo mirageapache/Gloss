@@ -286,6 +286,8 @@ const GlossPopup = (() => {
   let loadAudio = null;
   // 正在念的那一句。要留著參考：Chrome 會在念完之前回收沒有人參考的 utterance，end 事件就不會觸發。
   let utterance = null;
+  // 剛取消了正在念的語音合成時，等被取消的那一句回報結束的 Promise（見 stopSpeaking）。
+  let cancelling = null;
   // 正在播放的錄音：{ context, source }。
   let playing = null;
   // 顯示成作用中的發音按鈕，同一時間最多一顆。
@@ -294,19 +296,28 @@ const GlossPopup = (() => {
   let speakRequest = 0;
   let voicesWaited = false;
 
-  // 小視窗的外層元素要放在哪裡。平常放在 <html> 底下；選取在網頁的 modal <dialog> 裡時放進那個 dialog：
-  // modal dialog 開著時，dialog 以外的元素都是 inert，小視窗就算畫在最上層也點不到、捲不動。
+  // 小視窗的外層元素要放在哪裡。平常放在 <html> 底下；選取在網頁的下列元素裡時，放進最靠近選取的那一個：
+  //   modal <dialog>：dialog 以外的元素都是 inert，小視窗就算畫在最上層也點不到、捲不動。
+  //   開著的 popover（auto、hint）與 <dialog closedby="any">：點在它們外面，瀏覽器會把它們關掉（light dismiss）。
+  //     這是瀏覽器自己做的，不是網頁的事件監聽器，小視窗擋下事件也沒用；按發音按鈕會把網頁的 popover 關掉。
+  //     popover="manual" 與其他非 modal 的 dialog 不會這樣關閉，不必搬。
   // 往上找時要穿過網頁自己的 shadow root（ShadowRoot 沒有 parentNode，改走 host）。
+  function keepsOpenOnlyWhenClickedInside(element) {
+    if (element.matches('dialog:modal')) return true;
+    if (element.matches('dialog[open]') && element.getAttribute('closedby')?.toLowerCase() === 'any') return true;
+    return element.matches('[popover]:popover-open') && element.popover !== 'manual';
+  }
+
   function containerFor(node) {
     for (let current = node; current; current = current.parentNode ?? current.host) {
-      if (current.nodeType === Node.ELEMENT_NODE && current.matches('dialog:modal')) return current;
+      if (current.nodeType === Node.ELEMENT_NODE && keepsOpenOnlyWhenClickedInside(current)) return current;
     }
     return document.documentElement;
   }
 
   function ensureHost(container) {
     if (host?.isConnected) {
-      // 搬動會讓開著的 popover 關閉，show() 接著會再打開，順序也因此回到 dialog 的上面。
+      // 搬動會讓開著的小視窗關閉，show() 接著會再打開，順序也因此回到網頁的 dialog 或 popover 的上面。
       if (host.parentNode !== container) container.append(host);
       return;
     }
@@ -385,8 +396,10 @@ const GlossPopup = (() => {
   const PREFERRED_VOICES = ['Samantha', 'Ava', 'Allison', 'Evan', 'Nathan', 'Susan', 'Zoe', 'Tom', 'Alex'];
   // 語音清單還沒載入時，最多等這麼久（毫秒）。
   const VOICE_WAIT_MS = 500;
-  // 錄音要開始播放時，最多等這麼久（毫秒）。
-  const AUDIO_START_WAIT_MS = 300;
+  // 錄音要開始播放時，最多等音訊輸出啟動這麼久（毫秒）。待機中的藍牙耳機大約要 1 秒。
+  const AUDIO_START_WAIT_MS = 1500;
+  // 取消語音合成之後，最多等被取消的那一句回報結束這麼久（毫秒）。
+  const CANCEL_WAIT_MS = 250;
   // 發音按鈕的提示文字：有錄音可播時註明，讓使用者知道聽到的是錄音還是語音合成。
   const SPEAK_TITLE = '播放發音';
   const RECORDING_TITLE = '播放發音（真人錄音）';
@@ -436,8 +449,24 @@ const GlossPopup = (() => {
 
   // 停掉正在念的語音合成與正在播放的錄音。
   function stopSpeaking() {
-    // 沒有在念時不呼叫 cancel：緊接著的 speak 有時會被一起取消。
-    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    // 只在自己的那一句還在念（或還在排隊）時才 cancel：它會連網頁自己正在念的語音一起停掉，
+    // 而關閉小視窗時也會走到這裡（使用者只是在網頁上點了一下）。
+    // 沒有在念時呼叫 cancel 也不行：緊接著的 speak 有時會被一起取消。
+    if (utterance && (speechSynthesis.speaking || speechSynthesis.pending)) {
+      const previous = utterance;
+      speechSynthesis.cancel();
+      // 取消之後也不能馬上念下一句：上一句還在排隊（按下去了但還沒開始念）時，Chrome 會把緊接著的 speak 一起丟掉，
+      // 不念也不回報任何事件。等上一句回報結束（被取消會收到 error）再念；收不到就等一下子。
+      cancelling = new Promise((resolve) => {
+        const timer = setTimeout(resolve, CANCEL_WAIT_MS);
+        const settled = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        previous.addEventListener('end', settled);
+        previous.addEventListener('error', settled);
+      });
+    }
     if (playing) {
       const { context, source } = playing;
       playing = null;
@@ -450,12 +479,13 @@ const GlossPopup = (() => {
 
   // 用語音合成念出 text。念的時候 button 顯示成作用中。request 是這次按下的編號（見 pronounce）。
   async function speak(text, button, request) {
-    const waiting = voicesReady();
-    if (waiting) {
+    // 等語音清單載入、等剛被取消的上一句結束。等的時候又按了別的發音按鈕或關了小視窗：不念。
+    for (const waiting of [voicesReady(), cancelling]) {
+      if (!waiting) continue;
       await waiting;
-      // 等的時候又按了別的發音按鈕：只念最後按的那一個。
       if (request !== speakRequest) return;
     }
+    cancelling = null;
 
     const next = new SpeechSynthesisUtterance(text);
     next.lang = 'en-US';
@@ -480,38 +510,47 @@ const GlossPopup = (() => {
     speechSynthesis.speak(next);
   }
 
-  // 播放 view 的錄音（ADR 0006）。開始播放就回傳 true；拿不到錄音、解碼失敗或網頁不允許播放時回傳 false，
-  // 這個詞條之後都改用語音合成。
+  // 播放 view 的錄音（ADR 0006）。開始播放就回傳 true，否則回傳 false，由呼叫端改用語音合成：
+  //   拿不到錄音或解碼失敗：這個詞條之後都用語音合成，不再嘗試。
+  //   音訊輸出沒有及時啟動（網頁不允許播放、輸出裝置還沒醒）：只有這一次用語音合成，錄音留著下次再試。
   // 錄音由 background 下載，這裡用 Web Audio 解碼播放，不用 <audio>：網頁的內容安全政策（media-src）
   // 管的是用網址載入的媒體，擋不到已經在記憶體裡的音檔內容，所以在 GitHub 這類網站上也播得出來。
   async function playRecording(view, request) {
     // 下載要一點時間，先讓按鈕有反應。
     setActiveButton(view.button);
+    const giveUp = (context, error) => {
+      context?.close();
+      if (request === speakRequest) setActiveButton(null);
+      console.warn('[Gloss] 無法播放錄音，改用語音合成', error);
+      return false;
+    };
+
     let context = null;
+    let started = null;
     try {
       context = new AudioContext();
+      // 下載的同時就讓音訊輸出開始啟動。網頁不允許播放聲音時這個 Promise 不會完成。
+      started = context.resume().catch(() => {});
       if (!view.buffer) {
         const data = await loadAudio(view.audio);
         if (!data) throw new Error('沒有可用的錄音');
         const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
         view.buffer = await context.decodeAudioData(bytes.buffer);
       }
-      // 網頁不允許播放聲音時 resume() 不會完成，等一下就放棄。
-      await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, AUDIO_START_WAIT_MS))]);
-      if (context.state !== 'running') throw new Error('網頁不允許播放聲音');
     } catch (error) {
-      context?.close();
       view.audio = null;
       view.button.title = SPEAK_TITLE;
-      if (request === speakRequest) setActiveButton(null);
-      console.warn('[Gloss] 無法播放錄音，改用語音合成', error);
-      return false;
+      return giveUp(context, error);
     }
-    // 下載的時候又按了別的發音按鈕：錄音留著下次用，這次不播。
+
+    await Promise.race([started, new Promise((resolve) => setTimeout(resolve, AUDIO_START_WAIT_MS))]);
+    // 等的時候又按了別的發音按鈕或關了小視窗：錄音留著下次用，這次不播。
     if (request !== speakRequest) {
       context.close();
       return false;
     }
+    if (context.state !== 'running') return giveUp(context, new Error('音訊輸出沒有啟動'));
+
     const source = context.createBufferSource();
     source.buffer = view.buffer;
     source.connect(context.destination);
@@ -524,6 +563,13 @@ const GlossPopup = (() => {
     playing = { context, source };
     source.start();
     return true;
+  }
+
+  // 小視窗關閉或改顯示別的內容時：正在念的停掉，還在下載、還在等的也作廢（編號對不上就不會念出來），
+  // 否則關掉小視窗之後，或在另一個字的小視窗上，會聽到上一個字。
+  function silence() {
+    speakRequest += 1;
+    stopSpeaking();
   }
 
   // 按下發音按鈕（dev_plan.md 4.4）：有錄音就播放錄音，沒有或播放失敗就用語音合成念出 Lemma。
@@ -708,6 +754,7 @@ const GlossPopup = (() => {
   function show(target, nodes) {
     ensureHost(containerFor(target.node));
     panel.replaceChildren(...nodes);
+    silence();
     entryViews = [];
     dictionarySource = null;
     anchor = target;
@@ -794,6 +841,7 @@ const GlossPopup = (() => {
 
     hide() {
       anchor = null;
+      silence();
       entryViews = [];
       dictionarySource = null;
       stopFollowing();

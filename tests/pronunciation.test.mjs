@@ -50,8 +50,43 @@ test('handlePronunciation：先向 Commons 查檔案網址再下載，不帶 coo
   for (const { options } of calls) {
     assert.equal(options.credentials, 'omit');
     assert.equal(options.referrerPolicy, 'no-referrer');
+    // 不跟著轉址走：轉址會連到檢查過的主機以外的地方
+    assert.equal(options.redirect, 'error');
     assert.ok(options.signal instanceof AbortSignal);
   }
+  // 各個請求共用同一個期限
+  assert.equal(calls[0].options.signal, calls[1].options.signal);
+});
+
+test('handlePronunciation：超過期限就回報 unavailable，不再試下一個出處', async () => {
+  const calls = [];
+  // 連線卡住：等到被中止才失敗
+  globalThis.fetch = (url, options) => {
+    calls.push(String(url));
+    return new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason));
+    });
+  };
+  const started = Date.now();
+  const response = await handlePronunciation({ audio: { url: FD_URL, commonsPageId: 876675 } }, { timeoutMs: 40 });
+  assert.deepEqual(response, { ok: false, error: 'unavailable' });
+  assert.equal(calls.length, 1);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('handlePronunciation：伺服器說檔案太大時不讀內容', async () => {
+  let read = false;
+  const huge = () => {
+    const response = new Response('x', { headers: { 'content-type': 'audio/mpeg', 'content-length': String(MAX_AUDIO_BYTES + 1) } });
+    response.arrayBuffer = async () => {
+      read = true;
+      return new ArrayBuffer(8);
+    };
+    return response;
+  };
+  stubFetch({ [FD_URL]: huge });
+  assert.deepEqual(await handlePronunciation({ audio: { url: FD_URL } }), { ok: false, error: 'unavailable' });
+  assert.equal(read, false);
 });
 
 test('handlePronunciation：Commons 拿不到時改用 Free Dictionary 的音檔網址', async () => {
@@ -62,6 +97,9 @@ test('handlePronunciation：Commons 拿不到時改用 Free Dictionary 的音檔
     () => commonsResponse(fileInfo({ size: MAX_AUDIO_BYTES + 1 })),
     () => commonsResponse(fileInfo({ url: 'https://evil.example/En-us-leaf.ogg' })),
     () => commonsResponse(fileInfo({ url: 'http://upload.wikimedia.org/En-us-leaf.ogg' })),
+    () => commonsResponse(fileInfo({ url: 'https://upload.wikimedia.org.evil.example/En-us-leaf.ogg' })),
+    () => commonsResponse(fileInfo({ url: 'https://upload.wikimedia.org:8443/En-us-leaf.ogg' })),
+    () => commonsResponse(fileInfo({ url: 'not a url' })),
     () => { throw new TypeError('Failed to fetch'); },
   ];
   for (const failure of failures) {
@@ -109,6 +147,14 @@ test('handlePronunciation：audio 不是 enrich 回應裡的形狀時不送出�
     { url: 'https://api.dictionaryapi.dev.evil.example/media/pronunciations/en/leaf-us.mp3' },
     { url: 'https://api.dictionaryapi.dev/api/v2/entries/en/secret' },
     { url: 'https://api.dictionaryapi.dev/media/pronunciations/en/leaf-us.mp3?next=https://evil.example' },
+    { url: 'https://api.dictionaryapi.dev/media/pronunciations/en/leaf-us.mp3#fragment' },
+    // 解析後不在音檔的目錄底下
+    { url: 'https://api.dictionaryapi.dev/media/pronunciations/../../api/v2/entries/en/secret' },
+    { url: 'https://api.dictionaryapi.dev/media/pronunciations/%2e%2e/%2e%2e/api/v2/entries/en/secret' },
+    { url: 'https://api.dictionaryapi.dev/media/pronunciations/' },
+    { url: 'https://api.dictionaryapi.dev:8443/media/pronunciations/en/leaf-us.mp3' },
+    { url: 'https://user:pass@api.dictionaryapi.dev/media/pronunciations/en/leaf-us.mp3' },
+    { url: 42 },
     { commonsPageId: '876675' },
     { commonsPageId: -1 },
     { commonsPageId: 1.5 },
