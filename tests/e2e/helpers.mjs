@@ -61,3 +61,50 @@ export async function altDrag(page, x1, y1, x2, y2) {
   await page.keyboard.up('Alt');
 }
 
+
+// 彈窗裡 class 含 className 的元素（透過 CDP 穿過 closed shadow root）。
+// 回傳 [{ attributes: { 名稱: 值 }, center: { x, y } | null }]，center 是視窗座標，看不到的元素是 null。
+export async function popupElements(page, className) {
+  const cdp = await page.createCDPSession();
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+    const matches = [];
+    (function walk(node, inPopup) {
+      const attributes = {};
+      for (let i = 0; i < (node.attributes?.length ?? 0); i += 2) attributes[node.attributes[i]] = node.attributes[i + 1];
+      const classes = (attributes.class ?? '').split(/\s+/);
+      const inside = inPopup || classes.includes('panel');
+      if (inPopup && classes.includes(className)) matches.push({ nodeId: node.nodeId, attributes });
+      for (const child of node.children ?? []) walk(child, inside);
+      for (const shadow of node.shadowRoots ?? []) walk(shadow, inside);
+      if (node.contentDocument) walk(node.contentDocument, false);
+    })(root, false);
+    const out = [];
+    for (const { nodeId, attributes } of matches) {
+      let center = null;
+      try {
+        const { border } = (await cdp.send('DOM.getBoxModel', { nodeId })).model;
+        center = { x: (border[0] + border[2]) / 2, y: (border[1] + border[5]) / 2 };
+      } catch {}
+      out.push({ attributes, center });
+    }
+    return out;
+  } finally { await cdp.detach(); }
+}
+
+// 在最上層 frame 的 content script 環境（isolated world）裡執行程式：回傳 evaluate(expression)。
+// 網頁自己的環境看不到 content script 的全域變數，也換不掉它用的瀏覽器 API，所以要直接進到那個環境。
+export async function contentWorld(page) {
+  const cdp = await page.createCDPSession();
+  const contexts = [];
+  cdp.on('Runtime.executionContextCreated', (event) => contexts.push(event.context));
+  await cdp.send('Runtime.enable'); // 已經存在的環境會在這時一次回報
+  const { frameTree } = await cdp.send('Page.getFrameTree');
+  const context = contexts.find((c) => c.origin.startsWith('chrome-extension://') && c.auxData?.frameId === frameTree.frame.id);
+  if (!context) throw new Error('找不到 content script 的執行環境');
+  return async (expression) => {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { contextId: context.id, expression, returnByValue: true, awaitPromise: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+}

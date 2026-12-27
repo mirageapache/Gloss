@@ -103,8 +103,8 @@ try {
     const hit = await cdp.send('DOM.getNodeForLocation', { x: Math.round(cx), y: Math.round(cy), includeUserAgentShadowDOM: true });
     const { node } = await cdp.send('DOM.describeNode', { backendNodeId: hit.backendNodeId });
     await cdp.detach();
-    // 畫在 dialog 上面（看截圖），但 modal dialog 讓它 inert，hit test 會穿過去打到 backdrop。
-    console.log('    hit test at popup center →', node.nodeName);
+    // 小視窗的外層元素放進了 dialog，所以不是 inert：hit test 打到的是小視窗的內容，不是穿過去打到 backdrop。
+    check('popup inside a modal dialog is not inert', /translation|meta|source|note|panel/.test((node.attributes ?? []).join(' ')), `hit test at popup center → ${node.nodeName} ${JSON.stringify(node.attributes)}`);
     await capture(page, 'dialog', [0, 0, 1000, 0, 1000, 800, 0, 800].map((v, i) => v));
   }
 } finally { await browser.close(); srv.close(); }

@@ -277,7 +277,8 @@ Word 的細節：
 1. ECDICT 結果（中文釋義、音標、詞性、詞形變化）**立即顯示**（`lookup` 訊息的回應）。
 2. Free Dictionary API 的英文定義、例句、同義詞、音檔由第二個訊息（`enrich`）取得，載入後**再補上**；失敗就安靜地省略，不影響已顯示的內容。
 3. 詞性取自中文釋義開頭的 `n.`、`v.`、`a.` 等標記（ECDICT 的 `pos` 欄位在保留的詞條裡都是空的）。
-4. 發音：優先播放音檔；沒有音檔、或音檔播放失敗時（有些網站的內容安全政策會擋掉外部音檔），改用 `speechSynthesis`（語言設為 `en-US`）。
+4. 發音：每個詞條的音標旁有一顆發音按鈕，念的是該詞條的 Lemma。優先播放音檔；沒有音檔、或音檔播放失敗時（有些網站的內容安全政策會擋掉外部音檔），改用 `speechSynthesis`（語言設為 `en-US`）。音檔的網址來自 `enrich`，在那之前一律用語音合成。
+5. 語音合成用的語音：**本機的英文語音優先**（美式優先），沒有才用遠端的英文語音。遠端語音（Chrome 內建的「Google US English」等）會把要念的字送到 Google 的語音服務；只裝了中文語音的 Windows 沒有本機英文語音，會走這條路。不指定語音的話，預設語音是中文的電腦會用中文語音念英文。macOS 內建本機英文語音。
 
 ### 4.5 Context（語境）擷取
 
@@ -357,7 +358,10 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 - [x] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
 - [x] Phrase 先整串查 ECDICT，查不到再翻譯
 - [ ] Word 彈窗分段顯示：`lookup` 回應先顯示 ECDICT，`enrich` 回應後補 Free Dictionary（見 4.4）
-- [ ] 發音：優先播放音檔，沒有音檔或播放失敗時改用 `speechSynthesis`
+- [ ] 發音（見 4.4）：
+  - [x] 每個詞條一顆發音按鈕，用 `speechSynthesis` 念出 Lemma
+  - [x] 選取在網頁的 modal `<dialog>` 裡時，按鈕也按得到（見第 7 節）
+  - [ ] 有音檔時優先播放音檔，播放失敗再改用 `speechSynthesis`（音檔網址來自 `enrich`）
 - [x] 查無資料時退回翻譯
 
 **小視窗呈現範例**：
@@ -492,7 +496,7 @@ v. 開處方；規定，指定
 | 項目 | 說明 | 對策 |
 |---|---|---|
 | CORS | 在 content script 直接 `fetch` 外部 API 容易被擋 | 一律在 background 呼叫，並在 `host_permissions` 宣告 |
-| 隱私 | 選取的文字會送到 Google、Free Dictionary（只有單字）、DeepL、Claude、Notes System | Trigger 需要使用者主動操作；Excluded Site 兩層防護（不注入 + background 再檢查） |
+| 隱私 | 選取的文字會送到 Google、Free Dictionary（只有單字）、DeepL、Claude、Notes System；按發音按鈕時，沒有本機英文語音的電腦會把 Lemma 送到 Google 的語音服務 | Trigger 需要使用者主動操作；Excluded Site 兩層防護（不注入 + background 再檢查）；語音合成優先用本機語音（見 4.4） |
 | Excluded Site 被繞過 | 右鍵選單、快捷鍵、已開啟的分頁、PDF 檢視器都不受 `excludeMatches` 管 | Background 的每個入口都呼叫 `isExcluded()`（見 4.6） |
 | 院內網域外洩 | 把預設清單寫進程式碼，repo 公開後等於公布院內網域 | 預設清單留空，安裝後提示使用者自己填 |
 | 修飾鍵衝突 | macOS 上 Ctrl + 點擊等於右鍵；各修飾鍵點連結都有預設行為；Shift、Cmd 另有副作用 | macOS 不提供 Ctrl；按住修飾鍵時攔截連結的預設行為；Options 註明副作用，預設用 Alt／Option |
@@ -504,7 +508,8 @@ v. 開處方；規定，指定
 | 詞庫體積與匯入 | 不依詞頻篩選，體積較大；service worker 可能在匯入途中被回收 | 刪減欄位、分片、存 IndexedDB、`unlimitedStorage`；在 Options 頁面分批匯入並可續傳 |
 | Service Worker 休眠 | MV3 的 background 會被回收，全域變數會消失 | 狀態存進 storage；Pending Note 靠 `chrome.alarms` 定期重試 |
 | 網站樣式衝突 | 網站的 CSS 會影響小視窗；網頁的 `<dialog>`、全螢幕元素或 z-index 會蓋住小視窗 | 從階段 1 就使用 Shadow DOM；小視窗是 `popover`，顯示時進入 top layer（小視窗顯示之後才開啟的 dialog 或全螢幕元素仍會蓋住它，重新觸發即可） |
-| 網頁開著 modal `<dialog>` | 小視窗畫在 dialog 上面，但 dialog 以外的元素（包括小視窗）都是 inert：看得到但無法點擊、捲動或選字 | 只顯示文字時影響不大；階段 2 加上發音、列入筆記按鈕時要處理（例如把外層元素暫時放進 dialog 裡） |
+| 網頁開著 modal `<dialog>` | 小視窗畫在 dialog 上面，但 dialog 以外的元素（包括小視窗）都是 inert：看得到但無法點擊、捲動或選字 | 選取在 modal dialog 裡時，把小視窗的外層元素放進那個 dialog，關閉小視窗時搬回 `<html>` 底下（多一個子元素可能影響網頁的 `:last-child` 之類的樣式，所以不留在裡面） |
+| 小視窗的事件傳到網頁 | 網頁常用「點在 dialog 的範圍外就關閉」的寫法，小視窗多半畫在範圍外，按小視窗裡的按鈕會把網頁的 dialog 關掉；網頁的快捷鍵也可能被觸發 | 小視窗裡的滑鼠與鍵盤事件不往網頁傳（`stopPropagation`）；按鈕按下時不搶走焦點，網頁的選取維持原狀 |
 | 網站內容安全政策 | 部分網站（例如 GitHub）可能擋掉在頁面裡播放的外部音檔 | 播放失敗就改用 `speechSynthesis`；若要保留真人發音，再考慮用 offscreen document 播放 |
 | PDF 論文 | Chrome 內建 PDF 檢視器無法注入 content script；文字層一行一個元素；不是所有 PDF 網址都看得出是 PDF | 內建 PDF.js 預建檢視器；PDF 專用的 Context 擷取；用 `HEAD` 請求確認類型 |
 | 無法注入的頁面 | `chrome://`、Chrome 線上應用程式商店；安裝前就開著的分頁 | 屬正常限制；舊分頁重新整理即可 |

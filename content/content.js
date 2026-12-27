@@ -33,14 +33,20 @@
     return active instanceof HTMLInputElement && active.type === 'password';
   }
 
-  // 小視窗的定位依據：回傳選取範圍目前在視窗中位置的函式，捲動時小視窗跟著移動。
-  // 輸入框裡的選取沒有可用的範圍位置，改用滑鼠位置，只跟著頁面捲動。
+  // 小視窗的定位依據：
+  //   rect()  回傳選取範圍目前在視窗中的位置，捲動時小視窗跟著移動。
+  //           輸入框裡的選取沒有可用的範圍位置，改用滑鼠位置，只跟著頁面捲動。
+  //   node    選取所在的節點。選取在網頁的 modal dialog 裡時，小視窗要放進那個 dialog 才點得到。
   function anchorFor(selection, pointer) {
     const range = selection.getRangeAt(0).cloneRange();
+    const node = range.startContainer;
     const rect = range.getBoundingClientRect();
-    if (rect.width > 0 || rect.height > 0) return () => range.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) return { node, rect: () => range.getBoundingClientRect() };
     const { scrollX, scrollY } = window;
-    return () => new DOMRect(pointer.x - (window.scrollX - scrollX), pointer.y - (window.scrollY - scrollY), 0, 0);
+    return {
+      node,
+      rect: () => new DOMRect(pointer.x - (window.scrollX - scrollX), pointer.y - (window.scrollY - scrollY), 0, 0),
+    };
   }
 
   // 關閉小視窗，並取消還沒送出或還在等回應的 Lookup。
@@ -78,28 +84,28 @@
     if (!selection || selection.rangeCount === 0 || !hasEnglishLetter(text)) return;
     if (!selectionChangedSinceMouseDown || isPasswordFieldFocused()) return;
 
-    const getAnchorRect = anchorFor(selection, pointer);
+    const anchor = anchorFor(selection, pointer);
     const requestId = `${Date.now()}-${++requestCounter}`;
     currentRequestId = requestId;
     GlossPopup.hide();
 
     const loadingTimer = setTimeout(() => {
-      if (currentRequestId === requestId) GlossPopup.showLoading(getAnchorRect);
+      if (currentRequestId === requestId) GlossPopup.showLoading(anchor);
     }, LOADING_DELAY_MS);
     const response = await sendToBackground({ type: 'lookup', requestId, text });
     clearTimeout(loadingTimer);
     if (currentRequestId !== requestId) return;
 
     if (response === null) {
-      GlossPopup.showError(getAnchorRect, 'Gloss 已重新載入或停用，請重新整理這個分頁');
+      GlossPopup.showError(anchor, 'Gloss 已重新載入或停用，請重新整理這個分頁');
     } else if (response?.ok && response.dictionary) {
-      GlossPopup.showDictionary(getAnchorRect, response.dictionary);
+      GlossPopup.showDictionary(anchor, response.dictionary);
     } else if (response?.ok) {
-      GlossPopup.showTranslation(getAnchorRect, response.translation, {
+      GlossPopup.showTranslation(anchor, response.translation, {
         dictionaryNotReady: response.dictionaryNotReady === true,
       });
     } else if (response?.error === 'translation-failed' || response?.error === 'internal') {
-      GlossPopup.showError(getAnchorRect, '翻譯失敗');
+      GlossPopup.showError(anchor, '翻譯失敗');
     } else {
       // 'excluded' 或 'no-english'：完全沒有反應（也收起可能已經出現的「查詢中」）。
       // 不用 closePopup：它會取消剛剛才觸發、還在合併等待中的下一次 Lookup。

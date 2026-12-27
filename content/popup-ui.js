@@ -104,6 +104,50 @@ const GlossPopup = (() => {
       color: var(--color-text-secondary);
       font-size: var(--text-sm);
     }
+    /* 發音按鈕：比照 Anchor UI 的 icon-button（ghost、sm）。 */
+    .speak {
+      flex: none;
+      align-self: center;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      width: 28px;
+      height: 28px;
+      /* 比一行文字（26px）高一點，用負邊距讓標題列不被撐高 */
+      margin: -1px 0;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      transition:
+        background-color var(--transition-base),
+        border-color var(--transition-base),
+        color var(--transition-base);
+    }
+    .speak:hover,
+    .speak.is-speaking {
+      background: var(--color-brand-dim);
+      border-color: var(--color-brand-border);
+      color: var(--color-brand-text);
+    }
+    .speak:focus-visible {
+      outline: 2px solid var(--color-brand-500);
+      outline-offset: 2px;
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-brand-500) 25%, transparent);
+    }
+    .speak svg {
+      width: 14px;
+      height: 14px;
+      pointer-events: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .speak {
+        transition: none;
+      }
+    }
     .senses {
       margin: var(--space-xs) 0 0;
       padding: 0;
@@ -191,14 +235,37 @@ const GlossPopup = (() => {
     }
   `;
 
+  // 小視窗裡的滑鼠與鍵盤事件不往網頁傳。網頁常用「點在 dialog 的範圍外就關閉」這類寫法，
+  // 而小視窗多半畫在 dialog 的範圍外，按發音按鈕會被當成點了外面。
+  // content.js 的監聽器在 document 的 capture 階段，比這裡早，不受影響。
+  const CONTAINED_EVENTS = ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'keydown', 'keyup'];
+
   let host = null;
   let panel = null;
-  // 回傳定位依據目前在視窗中的位置（DOMRect）。捲動或縮放視窗時重新呼叫，小視窗跟著移動。
-  let getAnchorRect = null;
+  // 定位依據，由 content.js 提供：
+  //   rect()  回傳選取範圍目前在視窗中的位置（DOMRect）。捲動或縮放視窗時重新呼叫，小視窗跟著移動。
+  //   node    選取所在的節點，用來判斷小視窗要放在網頁的哪裡（見 containerFor）。
+  let anchor = null;
   let repositionFrame = 0;
+  // 正在念的那一句。要留著參考：Chrome 會在念完之前回收沒有人參考的 utterance，end 事件就不會觸發。
+  let utterance = null;
 
-  function ensureHost() {
-    if (host?.isConnected) return;
+  // 小視窗的外層元素要放在哪裡。平常放在 <html> 底下；選取在網頁的 modal <dialog> 裡時放進那個 dialog：
+  // modal dialog 開著時，dialog 以外的元素都是 inert，小視窗就算畫在最上層也點不到、捲不動。
+  // 往上找時要穿過網頁自己的 shadow root（ShadowRoot 沒有 parentNode，改走 host）。
+  function containerFor(node) {
+    for (let current = node; current; current = current.parentNode ?? current.host) {
+      if (current.nodeType === Node.ELEMENT_NODE && current.matches('dialog:modal')) return current;
+    }
+    return document.documentElement;
+  }
+
+  function ensureHost(container) {
+    if (host?.isConnected) {
+      // 搬動會讓開著的 popover 關閉，show() 接著會再打開，順序也因此回到 dialog 的上面。
+      if (host.parentNode !== container) container.append(host);
+      return;
+    }
 
     host = document.createElement('div');
     // 外層元素不佔版面；all: initial 擋掉網站對 div 設定的樣式。
@@ -218,9 +285,12 @@ const GlossPopup = (() => {
     // 內容以繁體中文為主（英文的部分另外標 lang="en"）。不設的話會沿用網頁的語言，
     // 螢幕報讀器會用英文念中文，日文網頁上的中文也會顯示成日文字形。
     panel.lang = 'zh-Hant-TW';
+    for (const type of CONTAINED_EVENTS) {
+      panel.addEventListener(type, (event) => event.stopPropagation());
+    }
 
     shadow.append(panel);
-    document.documentElement.append(host);
+    container.append(host);
   }
 
   function block(className, text) {
@@ -239,12 +309,92 @@ const GlossPopup = (() => {
     return node;
   }
 
+  // 24×24 的線條圖示（和 Anchor UI 的圖示同一種畫法）。shapes: [[標籤名稱, 屬性], …]
+  function strokeIcon(shapes) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const attributes = {
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    };
+    for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
+    for (const [tag, shapeAttributes] of shapes) {
+      const shape = document.createElementNS(ns, tag);
+      for (const [name, value] of Object.entries(shapeAttributes)) shape.setAttribute(name, value);
+      svg.append(shape);
+    }
+    return svg;
+  }
+
+  // 念英文用的語音：本機的優先於遠端的，其次美式英文優先。
+  // 遠端語音（Chrome 內建的「Google US English」等）會把要念的字送到 Google 的語音服務，
+  // 只在沒有本機英文語音時才用（例如只裝了中文語音的 Windows）；不指定的話，預設語音是中文的電腦會用中文語音念英文。
+  // 語音清單是非同步載入的，第一次呼叫 getVoices() 可能是空的（speakButton 會先呼叫一次讓它開始載入）；
+  // 沒挑到就交給瀏覽器依 lang 決定。
+  function englishVoice() {
+    const rank = (voice) => (voice.localService ? 0 : 2) + (/^en[-_]US$/i.test(voice.lang) ? 0 : 1);
+    const voices = speechSynthesis.getVoices().filter((voice) => /^en\b/i.test(voice.lang));
+    return voices.sort((a, b) => rank(a) - rank(b))[0] ?? null;
+  }
+
+  // 用語音合成念出 text（dev_plan.md 4.4）。念的時候 button 顯示成作用中。
+  function speak(text, button) {
+    // 還在念上一句就先停掉。沒有在念時不呼叫 cancel：緊接著的 speak 有時會被一起取消。
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+
+    const next = new SpeechSynthesisUtterance(text);
+    next.lang = 'en-US';
+    const voice = englishVoice();
+    if (voice) next.voice = voice;
+    const finish = () => {
+      button.classList.remove('is-speaking');
+      if (utterance === next) utterance = null;
+    };
+    next.addEventListener('start', () => button.classList.add('is-speaking'));
+    next.addEventListener('end', finish);
+    next.addEventListener('error', (event) => {
+      finish();
+      // 被下一句打斷不算錯誤。
+      if (event.error !== 'interrupted' && event.error !== 'canceled') {
+        console.warn('[Gloss] 語音合成失敗', event.error);
+      }
+    });
+    utterance = next;
+    speechSynthesis.speak(next);
+  }
+
+  function speakButton(word) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'speak';
+    button.title = '播放發音';
+    button.setAttribute('aria-label', `播放 ${word} 的發音`);
+    button.append(
+      strokeIcon([
+        ['polygon', { points: '11 5 6 9 2 9 2 15 6 15 11 19 11 5' }],
+        ['path', { d: 'M15.54 8.46a5 5 0 0 1 0 7.07' }],
+        ['path', { d: 'M19.07 4.93a10 10 0 0 1 0 14.14' }],
+      ]),
+    );
+    speechSynthesis.getVoices(); // 讓語音清單開始載入，按下去的時候才挑得到英文語音
+    // 按下時不搶走焦點，網頁上的選取與輸入焦點維持原狀（鍵盤仍可用 Tab 移到按鈕上）。
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => speak(word, button));
+    return button;
+  }
+
   // entry: { word, phonetic, senses: [{ pos, text }], inflections }
   function entryBlock(entry) {
     const node = block('entry', '');
     const headword = block('headword', '');
     headword.append(english('word', entry.word));
     if (entry.phonetic) headword.append(english('phonetic', `/${entry.phonetic}/`));
+    if ('speechSynthesis' in window) headword.append(speakButton(entry.word));
     const senses = document.createElement('ul');
     senses.className = 'senses';
     for (const sense of entry.senses) {
@@ -290,24 +440,24 @@ const GlossPopup = (() => {
   // 放在選取範圍下方、靠左對齊；下方放不下就改放上方，左右超出就往內移。
   // 選取範圍捲出畫面時不再夾在視窗邊緣，讓小視窗跟著捲走。
   function place() {
-    const anchor = getAnchorRect();
+    const rect = anchor.rect();
     // 選取的節點被網頁重新渲染或隱藏時，範圍會變成全 0；這時維持原本的位置，不跳到左上角。
-    if (anchor.x === 0 && anchor.y === 0 && anchor.width === 0 && anchor.height === 0) return;
+    if (rect.x === 0 && rect.y === 0 && rect.width === 0 && rect.height === 0) return;
     // quirks mode 下 documentElement 的大小是整份文件，scrollingElement 才是視窗（扣掉捲軸）。
     const viewport = document.scrollingElement ?? document.documentElement;
     const { clientWidth: width, clientHeight: height } = viewport;
     const { offsetWidth: panelWidth, offsetHeight: panelHeight } = panel;
 
-    let left = anchor.left;
-    let top = anchor.bottom + GAP_PX;
-    const roomBelow = height - anchor.bottom - GAP_PX * 2;
-    const roomAbove = anchor.top - GAP_PX * 2;
+    let left = rect.left;
+    let top = rect.bottom + GAP_PX;
+    const roomBelow = height - rect.bottom - GAP_PX * 2;
+    const roomAbove = rect.top - GAP_PX * 2;
     const above = panelHeight > roomBelow && roomAbove > roomBelow;
-    if (above) top = anchor.top - GAP_PX - panelHeight;
+    if (above) top = rect.top - GAP_PX - panelHeight;
     // 縮放動畫從靠近選取範圍的那一邊展開（比照 Anchor UI 的 popover）
     panel.style.transformOrigin = above ? 'bottom left' : 'top left';
 
-    if (isInViewport(anchor, width, height)) {
+    if (isInViewport(rect, width, height)) {
       left = Math.max(GAP_PX, Math.min(left, width - panelWidth - GAP_PX));
       top = Math.max(GAP_PX, Math.min(top, height - panelHeight - GAP_PX));
     }
@@ -319,7 +469,7 @@ const GlossPopup = (() => {
     if (repositionFrame) return;
     repositionFrame = requestAnimationFrame(() => {
       repositionFrame = 0;
-      if (getAnchorRect) place();
+      if (anchor) place();
     });
   }
 
@@ -337,11 +487,10 @@ const GlossPopup = (() => {
     repositionFrame = 0;
   }
 
-  // anchor：回傳定位依據目前位置的函式，見 getAnchorRect。
-  function show(anchor, nodes) {
-    ensureHost();
+  function show(target, nodes) {
+    ensureHost(containerFor(target.node));
     panel.replaceChildren(...nodes);
-    getAnchorRect = anchor;
+    anchor = target;
     if (!panel.matches(':popover-open')) {
       panel.showPopover();
       startFollowing();
@@ -349,9 +498,10 @@ const GlossPopup = (() => {
     place();
   }
 
+  // 各個 show… 的 target 是定位依據（見 anchor）。
   return {
     // 回應比較慢時才顯示，避免一般情況下閃一下。Word 查詞庫、Passage 翻譯都用同一個字樣。
-    showLoading(anchor) {
+    showLoading(target) {
       const status = document.createElement('div');
       status.className = 'status loading';
       status.setAttribute('role', 'status');
@@ -359,12 +509,12 @@ const GlossPopup = (() => {
       spinner.className = 'spinner';
       spinner.setAttribute('aria-hidden', 'true'); // 旁邊的文字已經說明狀態，不重複朗讀
       status.append(spinner, '查詢中…');
-      show(anchor, [status]);
+      show(target, [status]);
     },
 
     // translation: { text, source, truncated }
     // dictionaryNotReady：Word 或 Phrase 因為詞庫還沒匯入完成而改用翻譯。
-    showTranslation(anchor, translation, { dictionaryNotReady = false } = {}) {
+    showTranslation(target, translation, { dictionaryNotReady = false } = {}) {
       const meta = block('meta', '');
       meta.append(block('source', SOURCE_LABELS[translation.source] ?? translation.source));
       if (translation.truncated) {
@@ -373,11 +523,11 @@ const GlossPopup = (() => {
       if (dictionaryNotReady) {
         meta.append(block('note', '詞庫尚未匯入完成'));
       }
-      show(anchor, [block('translation', translation.text), meta]);
+      show(target, [block('translation', translation.text), meta]);
     },
 
     // dictionary: { query, entries, guessed }（見 background/dictionary.js 的 findEntries）
-    showDictionary(anchor, dictionary) {
+    showDictionary(target, dictionary) {
       const meta = block('meta', '');
       meta.append(block('source', 'ECDICT'));
       const lemmatized = dictionary.entries.some((entry) => entry.word.toLowerCase() !== dictionary.query.toLowerCase());
@@ -389,20 +539,24 @@ const GlossPopup = (() => {
       if (dictionary.guessed) {
         meta.append(block('note', '依字尾推測的原形'));
       }
-      show(anchor, [...dictionary.entries.map(entryBlock), meta]);
+      show(target, [...dictionary.entries.map(entryBlock), meta]);
     },
 
-    showError(anchor, message) {
+    showError(target, message) {
       const status = block('status error', '');
       status.setAttribute('role', 'alert');
       status.append(errorIcon(), message);
-      show(anchor, [status]);
+      show(target, [status]);
     },
 
     hide() {
-      getAnchorRect = null;
+      anchor = null;
       stopFollowing();
       if (panel?.matches(':popover-open')) panel.hidePopover();
+      // 放進網頁 dialog 裡的外層元素不留在那裡（多一個子元素可能影響網頁的 :last-child 之類的樣式）。
+      if (host?.isConnected && host.parentNode !== document.documentElement) {
+        document.documentElement.append(host);
+      }
     },
 
     // 事件是否發生在小視窗裡面。closed shadow root 外面看到的 target 是外層元素。

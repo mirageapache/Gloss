@@ -16,6 +16,7 @@ const SUITES = [
   'options-page',
   'dictionary-import',
   'dictionary-lookup',
+  'pronunciation',
   'cold-start',
 ];
 
