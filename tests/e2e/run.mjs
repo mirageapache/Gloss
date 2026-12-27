@@ -17,6 +17,7 @@ const SUITES = [
   'dictionary-import',
   'dictionary-lookup',
   'pronunciation',
+  'enrich',
   'cold-start',
 ];
 

@@ -76,6 +76,27 @@ test('content script 依序註冊 anchor-tokens.js、popup-ui.js、content.js，
   for (const file of files) assert.ok(exists(file), `${file} 不存在`);
 });
 
+test('會把資料送出去的訊息都先檢查 Excluded Site（unlessExcluded）', () => {
+  const code = stripCommentLines(read('background/service-worker.js'));
+  const match = /const MESSAGE_HANDLERS = \{([^}]*)\}/.exec(code);
+  assert.ok(match, 'service-worker.js 裡找不到 MESSAGE_HANDLERS');
+  const handlers = [...match[1].matchAll(/^\s*(?:'([^']+)'|(\w+))\s*:\s*(.+?),?\s*$/gm)].map((m) => [m[1] ?? m[2], m[3]]);
+  const names = handlers.map(([name]) => name);
+  for (const name of ['lookup', 'enrich', 'pronunciation', 'is-excluded']) assert.ok(names.includes(name), `MESSAGE_HANDLERS 少了 ${name}`);
+  for (const [name, handler] of handlers) {
+    // is-excluded 本身就是在回答是不是 Excluded Site，不送出任何資料。
+    if (name === 'is-excluded') continue;
+    assert.match(handler, /^unlessExcluded\(\w+\)$/, `${name} 訊息沒有用 unlessExcluded 包起來`);
+  }
+});
+
+test('content script 不自己連線（網路請求一律在 background）', () => {
+  for (const file of [...listFiles('content', ['.js']), ...listFiles('shared', ['.js'])]) {
+    const code = stripCommentLines(read(file));
+    assert.doesNotMatch(code, /\bfetch\s*\(|XMLHttpRequest|new Audio\b|createElement\(\s*['"](audio|video)['"]/, `${file} 直接連線或用網址載入媒體，請改由 background 處理`);
+  }
+});
+
 test('content script 沒有 CSS 檔（小視窗的樣式只放在 Shadow DOM 裡）', () => {
   assert.deepEqual(listFiles('content', ['.css']), []);
   assert.deepEqual(listFiles('shared', ['.css']), []);

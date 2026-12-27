@@ -30,9 +30,11 @@ async function readPopupState(page) {
         for (const c of n.children || []) { const r = find(c); if (r) return r; }
         return null;
       })(f.shadow);
-      const { outerHTML } = await cdp.send('DOM.getOuterHTML', { nodeId: panel.nodeId });
+      // 先讀版面框、再讀內容：兩次讀取之間小視窗剛好顯示新結果的話，反過來讀會把舊的內容配上「已顯示」，
+      // 等小視窗的測試就會拿到上一次 Lookup 的內容。
       let box = null;
       try { box = (await cdp.send('DOM.getBoxModel', { nodeId: panel.nodeId })).model; } catch {}
+      const { outerHTML } = await cdp.send('DOM.getOuterHTML', { nodeId: panel.nodeId });
       const hidden = !box; // popover 關閉時 display: none，沒有版面框
       out.push({ hidden, html: outerHTML, box });
     }
@@ -117,4 +119,70 @@ export async function contentWorld(page) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
+}
+
+// 一段無聲的 WAV（8 kHz、16 位元、單聲道），回傳 base64。用來當作測試的發音錄音：解碼、播放都是真的，但不出聲。
+export function silentWav(seconds = 0.3) {
+  const samples = Math.round(8000 * seconds);
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); // fmt 區塊長度
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(1, 22); // 單聲道
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28); // 每秒位元組數
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  return wav.toString('base64');
+}
+
+// 換掉 service worker 的 fetch：Free Dictionary 與 Wikimedia Commons 的請求由測試回答，其他請求照常送出。
+// 回傳 { set(config), calls() }。config：
+//   entries   { 字: Free Dictionary 的回應（陣列） }，沒列到的字回應 404（查不到）
+//   audio     發音錄音的內容（base64）；null 表示 Commons 與 Free Dictionary 都下載不到
+//   delay     Free Dictionary 回應前等多久（毫秒）
+//   passthrough  true 表示全部照常送出（真的連到這兩個服務）
+// calls() 回傳到目前為止被攔下的請求：[{ kind: 'entries' | 'commons-api' | 'commons-file' | 'fd-audio', detail }]
+// service worker 重新啟動後替身就不見了；launch() 預設讓 DevTools 連著 worker，它不會閒置停止。
+export async function stubEnrichSources(worker, initial = {}) {
+  const set = (config) => worker.evaluate((config) => {
+    globalThis.__enrichStub.config = { entries: {}, audio: null, delay: 0, passthrough: false, ...config };
+  }, config);
+  await worker.evaluate(() => {
+    const stub = (globalThis.__enrichStub = { config: {}, calls: [] });
+    const realFetch = globalThis.fetch;
+    const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    globalThis.fetch = async (input, ...rest) => {
+      const url = String(input);
+      const { entries, audio, delay, passthrough } = stub.config;
+      const kind =
+        url.startsWith('https://api.dictionaryapi.dev/api/v2/entries/en/') ? 'entries'
+        : url.startsWith('https://commons.wikimedia.org/w/api.php') ? 'commons-api'
+        : url.startsWith('https://upload.wikimedia.org/') ? 'commons-file'
+        : url.startsWith('https://api.dictionaryapi.dev/media/') ? 'fd-audio'
+        : null;
+      if (!kind) return realFetch(input, ...rest);
+      const detail = kind === 'entries' ? decodeURIComponent(url.split('/').pop()) : url;
+      stub.calls.push({ kind, detail });
+      if (passthrough) return realFetch(input, ...rest);
+      if (kind === 'entries') {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        return Object.hasOwn(entries, detail)
+          ? new Response(JSON.stringify(entries[detail]), { headers: { 'content-type': 'application/json' } })
+          : new Response(JSON.stringify({ title: 'No Definitions Found' }), { status: 404 });
+      }
+      if (!audio || kind === 'fd-audio') return new Response('<html>404</html>', { status: 404, headers: { 'content-type': 'text/html' } });
+      if (kind === 'commons-api') {
+        const info = { url: 'https://upload.wikimedia.org/wikipedia/commons/test/En-us-test.wav', mime: 'audio/wav', size: bytes(audio).length };
+        return new Response(JSON.stringify({ query: { pages: [{ imageinfo: [info] }] } }));
+      }
+      return new Response(bytes(audio), { headers: { 'content-type': 'audio/wav' } });
+    };
+  });
+  await set(initial);
+  return { set, calls: () => worker.evaluate(() => globalThis.__enrichStub.calls) };
 }

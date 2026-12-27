@@ -161,6 +161,34 @@ const GlossPopup = (() => {
       color: var(--color-brand-text);
       font-weight: var(--weight-medium);
     }
+    /* Free Dictionary 補上的英文定義與例句（enrich）。字級小一級，和上面的中文釋義區隔。 */
+    .definitions {
+      margin-top: var(--space-sm);
+      font-size: var(--text-sm);
+      line-height: var(--leading-normal);
+    }
+    .definition-group + .definition-group {
+      margin-top: var(--space-xs);
+    }
+    .definitions ol {
+      margin: 0;
+      padding: 0 0 0 1.5em;
+    }
+    /* 只有一條定義時不編號 */
+    .definitions ol.single {
+      padding-left: 0;
+      list-style: none;
+    }
+    .definitions li {
+      overflow-wrap: anywhere;
+    }
+    .definitions li + li {
+      margin-top: var(--space-xs);
+    }
+    .example {
+      color: var(--color-text-secondary);
+    }
+    .synonyms,
     .inflections {
       margin-top: var(--space-xs);
       color: var(--color-text-secondary);
@@ -247,8 +275,21 @@ const GlossPopup = (() => {
   //   node    選取所在的節點，用來判斷小視窗要放在網頁的哪裡（見 containerFor）。
   let anchor = null;
   let repositionFrame = 0;
+  // 目前顯示的字典詞條，依畫面上的順序（showDictionary 建立，顯示別的內容或關閉時清空）：
+  //   { word, senses, phonetic, button, audio, buffer, enriched }
+  //   audio   錄音的出處（enrich 回應裡的 audio），沒有錄音或播放失敗過就是 null，改用語音合成
+  //   buffer  解碼好的錄音，再按一次不必重新下載
+  let entryViews = [];
+  // 「ECDICT」那個來源標示，補上 Free Dictionary 的內容之後要改寫。
+  let dictionarySource = null;
+  // 下載錄音用的函式，由 content.js 提供（小視窗自己不和 background 通訊）。
+  let loadAudio = null;
   // 正在念的那一句。要留著參考：Chrome 會在念完之前回收沒有人參考的 utterance，end 事件就不會觸發。
   let utterance = null;
+  // 正在播放的錄音：{ context, source }。
+  let playing = null;
+  // 顯示成作用中的發音按鈕，同一時間最多一顆。
+  let activeButton = null;
   // 最近一次按下發音按鈕的編號，以及是否已經等過語音清單載入（見 voicesReady）。
   let speakRequest = 0;
   let voicesWaited = false;
@@ -344,6 +385,11 @@ const GlossPopup = (() => {
   const PREFERRED_VOICES = ['Samantha', 'Ava', 'Allison', 'Evan', 'Nathan', 'Susan', 'Zoe', 'Tom', 'Alex'];
   // 語音清單還沒載入時，最多等這麼久（毫秒）。
   const VOICE_WAIT_MS = 500;
+  // 錄音要開始播放時，最多等這麼久（毫秒）。
+  const AUDIO_START_WAIT_MS = 300;
+  // 發音按鈕的提示文字：有錄音可播時註明，讓使用者知道聽到的是錄音還是語音合成。
+  const SPEAK_TITLE = '播放發音';
+  const RECORDING_TITLE = '播放發音（真人錄音）';
 
   // 念英文用的語音：本機的優先於遠端的，其次正常語音優先於特效語音、美式英文優先、PREFERRED_VOICES 裡排前面的優先。
   // 遠端語音（Chrome 內建的「Google US English」等）會把要念的字送到 Google 的語音服務，
@@ -382,12 +428,28 @@ const GlossPopup = (() => {
     });
   }
 
-  // 用語音合成念出 text（dev_plan.md 4.4）。念的時候 button 顯示成作用中。
-  async function speak(text, button) {
-    const request = ++speakRequest;
-    // 還在念上一句就先停掉。沒有在念時不呼叫 cancel：緊接著的 speak 有時會被一起取消。
-    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  function setActiveButton(button) {
+    if (activeButton !== button) activeButton?.classList.remove('is-speaking');
+    activeButton = button;
+    button?.classList.add('is-speaking');
+  }
 
+  // 停掉正在念的語音合成與正在播放的錄音。
+  function stopSpeaking() {
+    // 沒有在念時不呼叫 cancel：緊接著的 speak 有時會被一起取消。
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    if (playing) {
+      const { context, source } = playing;
+      playing = null;
+      source.onended = null;
+      source.stop();
+      context.close();
+    }
+    setActiveButton(null);
+  }
+
+  // 用語音合成念出 text。念的時候 button 顯示成作用中。request 是這次按下的編號（見 pronounce）。
+  async function speak(text, button, request) {
     const waiting = voicesReady();
     if (waiting) {
       await waiting;
@@ -400,10 +462,12 @@ const GlossPopup = (() => {
     const voice = englishVoice();
     if (voice) next.voice = voice;
     const finish = () => {
-      button.classList.remove('is-speaking');
+      if (request === speakRequest) setActiveButton(null);
       if (utterance === next) utterance = null;
     };
-    next.addEventListener('start', () => button.classList.add('is-speaking'));
+    next.addEventListener('start', () => {
+      if (request === speakRequest) setActiveButton(button);
+    });
     next.addEventListener('end', finish);
     next.addEventListener('error', (event) => {
       finish();
@@ -416,12 +480,66 @@ const GlossPopup = (() => {
     speechSynthesis.speak(next);
   }
 
-  function speakButton(word) {
+  // 播放 view 的錄音（ADR 0006）。開始播放就回傳 true；拿不到錄音、解碼失敗或網頁不允許播放時回傳 false，
+  // 這個詞條之後都改用語音合成。
+  // 錄音由 background 下載，這裡用 Web Audio 解碼播放，不用 <audio>：網頁的內容安全政策（media-src）
+  // 管的是用網址載入的媒體，擋不到已經在記憶體裡的音檔內容，所以在 GitHub 這類網站上也播得出來。
+  async function playRecording(view, request) {
+    // 下載要一點時間，先讓按鈕有反應。
+    setActiveButton(view.button);
+    let context = null;
+    try {
+      context = new AudioContext();
+      if (!view.buffer) {
+        const data = await loadAudio(view.audio);
+        if (!data) throw new Error('沒有可用的錄音');
+        const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+        view.buffer = await context.decodeAudioData(bytes.buffer);
+      }
+      // 網頁不允許播放聲音時 resume() 不會完成，等一下就放棄。
+      await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, AUDIO_START_WAIT_MS))]);
+      if (context.state !== 'running') throw new Error('網頁不允許播放聲音');
+    } catch (error) {
+      context?.close();
+      view.audio = null;
+      view.button.title = SPEAK_TITLE;
+      if (request === speakRequest) setActiveButton(null);
+      console.warn('[Gloss] 無法播放錄音，改用語音合成', error);
+      return false;
+    }
+    // 下載的時候又按了別的發音按鈕：錄音留著下次用，這次不播。
+    if (request !== speakRequest) {
+      context.close();
+      return false;
+    }
+    const source = context.createBufferSource();
+    source.buffer = view.buffer;
+    source.connect(context.destination);
+    source.onended = () => {
+      if (playing?.source !== source) return;
+      playing = null;
+      context.close();
+      setActiveButton(null);
+    };
+    playing = { context, source };
+    source.start();
+    return true;
+  }
+
+  // 按下發音按鈕（dev_plan.md 4.4）：有錄音就播放錄音，沒有或播放失敗就用語音合成念出 Lemma。
+  async function pronounce(view) {
+    const request = ++speakRequest;
+    stopSpeaking();
+    if (view.audio && loadAudio && (await playRecording(view, request))) return;
+    if (request === speakRequest) speak(view.word, view.button, request);
+  }
+
+  function speakButton(view) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'speak';
-    button.title = '播放發音';
-    button.setAttribute('aria-label', `播放 ${word} 的發音`);
+    button.title = SPEAK_TITLE;
+    button.setAttribute('aria-label', `播放 ${view.word} 的發音`);
     button.append(
       strokeIcon([
         ['polygon', { points: '11 5 6 9 2 9 2 15 6 15 11 19 11 5' }],
@@ -432,32 +550,84 @@ const GlossPopup = (() => {
     speechSynthesis.getVoices(); // 讓語音清單開始載入，按下去的時候才挑得到英文語音
     // 按下時不搶走焦點，網頁上的選取與輸入焦點維持原狀（鍵盤仍可用 Tab 移到按鈕上）。
     button.addEventListener('mousedown', (event) => event.preventDefault());
-    button.addEventListener('click', () => speak(word, button));
+    button.addEventListener('click', () => pronounce(view));
     return button;
   }
 
   // entry: { word, phonetic, senses: [{ pos, text }], inflections }
+  // 回傳 { node, view }：node 是畫面上的詞條，view 是之後補上 Free Dictionary 的內容與播放發音要用的資料（見 entryViews）。
   function entryBlock(entry) {
     const node = block('entry', '');
     const headword = block('headword', '');
+    const view = { word: entry.word, senses: null, phonetic: null, button: null, audio: null, buffer: null, enriched: false };
     headword.append(english('word', entry.word));
-    if (entry.phonetic) headword.append(english('phonetic', `/${entry.phonetic}/`));
-    if ('speechSynthesis' in window) headword.append(speakButton(entry.word));
-    const senses = document.createElement('ul');
-    senses.className = 'senses';
+    if (entry.phonetic) {
+      view.phonetic = english('phonetic', `/${entry.phonetic}/`);
+      headword.append(view.phonetic);
+    }
+    if ('speechSynthesis' in window) {
+      view.button = speakButton(view);
+      headword.append(view.button);
+    }
+    view.senses = document.createElement('ul');
+    view.senses.className = 'senses';
     for (const sense of entry.senses) {
       const item = document.createElement('li');
       if (sense.pos) item.append(english('pos', sense.pos));
       item.append(sense.text);
-      senses.append(item);
+      view.senses.append(item);
     }
-    node.append(headword, senses);
+    node.append(headword, view.senses);
     if (entry.inflections.length > 0) {
       const inflections = block('inflections', '變化：');
       inflections.append(english('', entry.inflections.join(' / ')));
       node.append(inflections);
     }
+    return { node, view };
+  }
+
+  // 英文定義與例句：依詞性分組。meanings: [{ pos, definitions: [{ text, example? }] }]
+  function definitionsBlock(meanings) {
+    const node = block('definitions', '');
+    node.lang = 'en';
+    for (const meaning of meanings) {
+      const group = block('definition-group', '');
+      if (meaning.pos) group.append(english('pos', meaning.pos));
+      const items = document.createElement('ol');
+      if (meaning.definitions.length === 1) items.className = 'single';
+      for (const definition of meaning.definitions) {
+        const item = document.createElement('li');
+        item.append(definition.text);
+        if (definition.example) item.append(block('example', `“${definition.example}”`));
+        items.append(item);
+      }
+      group.append(items);
+      node.append(group);
+    }
     return node;
+  }
+
+  // 把 Free Dictionary 的補充內容加進已經顯示的詞條（欄位見 background/free-dictionary.js 的 parseFreeDictionary）。
+  // 加在中文釋義之後、詞形變化之前；已經在畫面上的東西不動，使用者正在看的位置、按鈕的狀態都不受影響。
+  function enrichEntry(view, enrichment) {
+    view.enriched = true;
+    const added = [];
+    if (enrichment.meanings.length > 0) added.push(definitionsBlock(enrichment.meanings));
+    if (enrichment.synonyms.length > 0) {
+      const synonyms = block('synonyms', '同義詞：');
+      synonyms.append(english('', enrichment.synonyms.join(', ')));
+      added.push(synonyms);
+    }
+    view.senses.after(...added);
+    // ECDICT 沒有音標的詞條補上音標。
+    if (!view.phonetic && enrichment.phonetic) {
+      view.phonetic = english('phonetic', `/${enrichment.phonetic}/`);
+      view.senses.parentNode.querySelector('.word').after(view.phonetic);
+    }
+    if (enrichment.audio && view.button) {
+      view.audio = enrichment.audio;
+      view.button.title = RECORDING_TITLE;
+    }
   }
 
   function errorIcon() {
@@ -538,6 +708,8 @@ const GlossPopup = (() => {
   function show(target, nodes) {
     ensureHost(containerFor(target.node));
     panel.replaceChildren(...nodes);
+    entryViews = [];
+    dictionarySource = null;
     anchor = target;
     if (!panel.matches(':popover-open')) {
       panel.showPopover();
@@ -577,7 +749,8 @@ const GlossPopup = (() => {
     // dictionary: { query, entries, guessed }（見 background/dictionary.js 的 findEntries）
     showDictionary(target, dictionary) {
       const meta = block('meta', '');
-      meta.append(block('source', 'ECDICT'));
+      const source = block('source', 'ECDICT');
+      meta.append(source);
       const lemmatized = dictionary.entries.some((entry) => entry.word.toLowerCase() !== dictionary.query.toLowerCase());
       if (lemmatized) {
         const query = block('note', '查詢：');
@@ -587,7 +760,29 @@ const GlossPopup = (() => {
       if (dictionary.guessed) {
         meta.append(block('note', '依字尾推測的原形'));
       }
-      show(target, [...dictionary.entries.map(entryBlock), meta]);
+      const blocks = dictionary.entries.map(entryBlock);
+      show(target, [...blocks.map(({ node }) => node), meta]);
+      entryViews = blocks.map(({ view }) => view);
+      dictionarySource = source;
+    },
+
+    // 分段顯示的第二段：把 enrich 回應的補充內容加進 showDictionary 顯示的詞條。
+    // enrichments 的順序與詞條相同，查不到的是 null。loader(audio) 回傳錄音內容（base64）的 Promise，拿不到就是 null。
+    // 小視窗已經關閉或改顯示別的內容時不做任何事。
+    addEnrichments(enrichments, { loadAudio: loader = null } = {}) {
+      if (!Array.isArray(enrichments)) return;
+      let added = false;
+      entryViews.forEach((view, index) => {
+        const enrichment = enrichments[index];
+        if (!enrichment || view.enriched) return;
+        enrichEntry(view, enrichment);
+        added = true;
+      });
+      if (!added) return;
+      loadAudio = loader;
+      dictionarySource.textContent = 'ECDICT、Free Dictionary';
+      // 內容變多了，重新定位（下方放不下時改放上方）。
+      place();
     },
 
     showError(target, message) {
@@ -599,6 +794,8 @@ const GlossPopup = (() => {
 
     hide() {
       anchor = null;
+      entryViews = [];
+      dictionarySource = null;
       stopFollowing();
       if (panel?.matches(':popover-open')) panel.hidePopover();
       // 放進網頁 dialog 裡的外層元素不留在那裡（多一個子元素可能影響網頁的 :last-child 之類的樣式）。

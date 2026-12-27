@@ -68,10 +68,17 @@ Background Service Worker ── 檢查 Excluded Site → 依內容分類 Lookup
 Content Script 在選取位置旁渲染浮動小視窗
         │  ② enrich 訊息（只有查到字典的 Word／Phrase）
         ▼
-Background ── Free Dictionary API（英文定義、例句、同義詞、音檔）
+Background ── Free Dictionary API（英文定義、例句、同義詞、錄音的出處）
         │  回應 ②（失敗就回空值）
         ▼
 Content Script 把補充內容加進小視窗（requestId 不是目前這次查詢的回應一律丟棄）
+        │  使用者按某個詞條的發音按鈕，而且該詞條有錄音
+        │  ③ pronunciation 訊息
+        ▼
+Background ── 下載錄音（Wikimedia Commons，備援是 Free Dictionary 的音檔網址）
+        │  回應 ③（音檔內容；失敗就改用語音合成）
+        ▼
+Content Script 用 Web Audio 播放
         │  使用者按某個詞條的「列入筆記」
         ▼
 Background：寫入 Pending Note（storage.local）→ POST 到 Notes System → 成功才刪除
@@ -86,7 +93,10 @@ gloss/
 │   ├── service-worker.js      # 訊息路由、content script 動態註冊、右鍵選單、快捷鍵、圖示點擊
 │   ├── excluded.js            # Excluded Site 清單正規化、比對、轉成 excludeMatches
 │   ├── classify.js            # Lookup 分類：Word / Phrase / Passage
-│   ├── dictionary.js          # ECDICT 查詢、Free Dictionary API
+│   ├── dictionary.js          # ECDICT 查詢
+│   ├── free-dictionary.js     # Free Dictionary API：查詢與整理回應
+│   ├── enrich.js              # enrich 訊息：補上 Free Dictionary 的內容
+│   ├── pronunciation.js       # pronunciation 訊息：下載發音錄音（見 ADR 0006）
 │   ├── ecdict-db.js           # ECDICT 的 IndexedDB（Options 頁面匯入、service worker 查詢共用）
 │   ├── lemmatizer.js          # 詞形還原的備援：字尾規則（見 4.3、ADR 0005）
 │   ├── translation/
@@ -174,7 +184,8 @@ gloss/
 | 來源 | 提供內容 | 中文 | 費用與限制 | 角色 |
 |---|---|---|---|---|
 | **ECDICT**（GitHub 開源英漢詞庫） | 音標、詞性、中文釋義、英文釋義、詞形變化、考試標籤 | ✅（簡體，建置時轉成繁體） | 免費、離線 | **主要來源** |
-| **Free Dictionary API**（dictionaryapi.dev） | 音標、真人發音音檔、英文定義、例句、同義詞、反義詞 | ❌ | 免費、不用金鑰 | **補充來源** |
+| **Free Dictionary API**（dictionaryapi.dev） | 音標、真人發音錄音的出處、英文定義、例句、同義詞、反義詞 | ❌ | 免費、不用金鑰 | **補充來源** |
+| **Wikimedia Commons** | 真人發音錄音的檔案（Free Dictionary 註明的出處） | ❌ | 免費、不用金鑰 | 按下發音按鈕時才下載（見 4.4） |
 | Merriam-Webster API | 權威釋義、發音音檔、同義詞典 | ❌ | 非商業用途免費，需金鑰，有每日上限 | 選用 |
 | Datamuse API | 同義詞、相關詞 | ❌ | 免費 | 選用（補同義詞） |
 | LLM（Claude） | 依 Context 解釋、專業術語說明 | ✅ | 付費 | 按鈕觸發 |
@@ -275,9 +286,16 @@ Word 的細節：
 ### 4.4 Word 彈窗分段顯示
 
 1. ECDICT 結果（中文釋義、音標、詞性、詞形變化）**立即顯示**（`lookup` 訊息的回應）。
-2. Free Dictionary API 的英文定義、例句、同義詞、音檔由第二個訊息（`enrich`）取得，載入後**再補上**；失敗就安靜地省略，不影響已顯示的內容。
+2. Free Dictionary API 的英文定義、例句、同義詞、錄音的出處由第二個訊息（`enrich`）取得，載入後**再補上**；失敗就安靜地省略，不影響已顯示的內容。
+   - `enrich` 訊息帶的是各詞條的 Lemma（最多 2 個），每個各查一次；background 再確認一次它們是 Word 或 Phrase，Passage 無論如何都不送到 Free Dictionary。
+   - 補在中文釋義之後、詞形變化之前；已經在畫面上的東西不動。小視窗放不下整份內容，每個詞條最多 4 個詞性、每個詞性 2 條定義、6 個同義詞。
+   - ECDICT 沒有音標的詞條，用 Free Dictionary 的音標補上。來源標示改成「ECDICT、Free Dictionary」。
+   - 內容變多後重新定位：原本在選取範圍下方、現在放不下時，改放到上方。
 3. 詞性取自中文釋義開頭的 `n.`、`v.`、`a.` 等標記（ECDICT 的 `pos` 欄位在保留的詞條裡都是空的）。
-4. 發音：每個詞條的音標旁有一顆發音按鈕，念的是該詞條的 Lemma。優先播放音檔；沒有音檔、或音檔播放失敗時（有些網站的內容安全政策會擋掉外部音檔），改用 `speechSynthesis`（語言設為 `en-US`）。音檔的網址來自 `enrich`，在那之前一律用語音合成。
+4. 發音：每個詞條的音標旁有一顆發音按鈕，念的是該詞條的 Lemma。優先播放真人錄音；沒有錄音、或下載、解碼、播放失敗時，改用 `speechSynthesis`（語言設為 `en-US`），同一個小視窗裡這個詞條之後也都用語音合成。錄音的出處來自 `enrich`，在那之前一律用語音合成。按鈕的提示文字在有錄音時是「播放發音（真人錄音）」。
+   - **錄音由 background 下載、content script 用 Web Audio 播放**（見 [ADR 0006](adr/0006-recordings-via-background-and-web-audio.md)）：按下按鈕時才送 `pronunciation` 訊息，background 回傳音檔內容。不在網頁裡用網址載入音檔，所以網站的內容安全政策擋不到，請求也不會帶上網頁的來源。
+   - **檔案取自 Wikimedia Commons**：Free Dictionary 回應裡的音檔網址（`api.dictionaryapi.dev/media/…`）在 2026 年 12 月實測全部回應 404；它同時註明錄音出自 Commons 的哪個檔案頁面，先向 Commons 的 API 查出檔案網址再下載。Free Dictionary 的音檔網址留作備援。
+   - 有多段錄音時美式優先，其次英式、澳洲。
 5. 語音合成用的語音：**本機的英文語音優先**（美式優先），沒有才用遠端的英文語音。遠端語音（Chrome 內建的「Google US English」等）會把要念的字送到 Google 的語音服務；只裝了中文語音的 Windows 沒有本機英文語音，會走這條路。不指定語音的話，預設語音是中文的電腦會用中文語音念英文。macOS 內建本機英文語音。本機的 `en-US` 語音裡混有 macOS 的特效語音（Albert、Bells、Zarvox 等），API 沒有欄位可以分辨，照名稱排到正常語音之後，並優先用 Samantha。語音清單是非同步載入的：按下時清單還是空的就先等 `voiceschanged`（最多 500 ms）再念，前後才會是同一個語音。
 
 ### 4.5 Context（語境）擷取
@@ -300,7 +318,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 1. **不注入**：清單轉成 `excludeMatches`，Excluded Site 上沒有 content script。
 2. **Background 每次都再檢查**：`excluded.js` 提供 `isExcluded(url)`，下列每個入口都要先呼叫，命中就直接結束、不送出任何資料：
-   - content script 傳來的所有訊息（`lookup`、`enrich`、列入筆記、AI 解釋）：檢查訊息來源 frame 的網址**與**所在分頁的網址，以及兩者之間每一層 frame 的來源（content script 把 `location.ancestorOrigins` 放在訊息裡）。Excluded Site 的頁面可能內嵌別的網站的 iframe，這個 iframe 本身不在清單內，但它是 Excluded Site 頁面的一部分。
+   - content script 傳來的所有訊息（`lookup`、`enrich`、`pronunciation`、列入筆記、AI 解釋）：檢查訊息來源 frame 的網址**與**所在分頁的網址，以及兩者之間每一層 frame 的來源（content script 把 `location.ancestorOrigins` 放在訊息裡）。Excluded Site 的頁面可能內嵌別的網站的 iframe，這個 iframe 本身不在清單內，但它是 Excluded Site 頁面的一部分。
    - 右鍵選單、快捷鍵：檢查分頁與 frame 的網址。
    - 按擴充套件圖示開啟 PDF：檢查 PDF 的原始網址。
    - PDF 檢視器裡傳來的訊息：檢查的是 **PDF 的原始網址**，不是檢視器自己的 `chrome-extension://` 網址。
@@ -311,7 +329,7 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 
 ### 4.7 訊息與快取
 
-- **一個請求只有一個回應**：`sendMessage` 的 `sendResponse` 只能呼叫一次，所以分段顯示用兩個訊息（`lookup`、`enrich`），不是一個訊息回兩次。非同步處理的 `onMessage` 監聽器要 `return true`。
+- **一個請求只有一個回應**：`sendMessage` 的 `sendResponse` 只能呼叫一次，所以分段顯示用兩個訊息（`lookup`、`enrich`），不是一個訊息回兩次。非同步處理的 `onMessage` 監聽器要 `return true`。按下發音按鈕時下載錄音是第三個訊息（`pronunciation`），不帶 requestId：它的回應只交給被按下的那顆按鈕。
 - **requestId**：content script 為每次 Lookup 產生一個 ID 並帶在所有訊息上；收到回應時，ID 不是目前這次 Lookup 的就丟棄，避免連續查詢時舊結果蓋掉新結果。
 - **查詢快取**：存在 `chrome.storage.session`（上限約 10 MB），key 是「種類 + 正規化後的文字」。只快取成功的結果；最多保留 300 筆，超過就刪掉最舊的。
 
@@ -357,11 +375,11 @@ Passage 的 Context 就是它自己。AI 解釋與 Note 都會用到 Context。P
 - [x] 在 Options 頁面分批匯入詞庫到 IndexedDB：顯示進度、可續傳；匯入完成前退回翻譯（見 3.1）
 - [x] 詞形還原：候選 Lemma 最多 2 個，依詞頻排序（見 4.3）
 - [x] Phrase 先整串查 ECDICT，查不到再翻譯
-- [ ] Word 彈窗分段顯示：`lookup` 回應先顯示 ECDICT，`enrich` 回應後補 Free Dictionary（見 4.4）
-- [ ] 發音（見 4.4）：
+- [x] Word 彈窗分段顯示：`lookup` 回應先顯示 ECDICT，`enrich` 回應後補 Free Dictionary（見 4.4）
+- [x] 發音（見 4.4）：
   - [x] 每個詞條一顆發音按鈕，用 `speechSynthesis` 念出 Lemma
   - [x] 選取在網頁的 modal `<dialog>` 裡時，按鈕也按得到（見第 7 節）
-  - [ ] 有音檔時優先播放音檔，播放失敗再改用 `speechSynthesis`（音檔網址來自 `enrich`）
+  - [x] 有錄音時優先播放錄音，失敗再改用 `speechSynthesis`（錄音的出處來自 `enrich`，由 background 下載，見 ADR 0006）
 - [x] 查無資料時退回翻譯
 
 **小視窗呈現範例**：
@@ -496,7 +514,7 @@ v. 開處方；規定，指定
 | 項目 | 說明 | 對策 |
 |---|---|---|
 | CORS | 在 content script 直接 `fetch` 外部 API 容易被擋 | 一律在 background 呼叫，並在 `host_permissions` 宣告 |
-| 隱私 | 選取的文字會送到 Google、Free Dictionary（只有單字）、DeepL、Claude、Notes System；按發音按鈕時，沒有本機英文語音的電腦會把 Lemma 送到 Google 的語音服務 | Trigger 需要使用者主動操作；Excluded Site 兩層防護（不注入 + background 再檢查）；語音合成優先用本機語音（見 4.4） |
+| 隱私 | 選取的文字會送到 Google、Free Dictionary（只有查到字典的 Word、Phrase 的 Lemma）、DeepL、Claude、Notes System；按發音按鈕時，有錄音的詞條會向 Wikimedia Commons 下載錄音（看得出是哪個字），沒有錄音、也沒有本機英文語音的電腦會把 Lemma 送到 Google 的語音服務 | Trigger 需要使用者主動操作；Excluded Site 兩層防護（不注入 + background 再檢查）；語音合成優先用本機語音（見 4.4） |
 | Excluded Site 被繞過 | 右鍵選單、快捷鍵、已開啟的分頁、PDF 檢視器都不受 `excludeMatches` 管 | Background 的每個入口都呼叫 `isExcluded()`（見 4.6） |
 | 院內網域外洩 | 把預設清單寫進程式碼，repo 公開後等於公布院內網域 | 預設清單留空，安裝後提示使用者自己填 |
 | 修飾鍵衝突 | macOS 上 Ctrl + 點擊等於右鍵；各修飾鍵點連結都有預設行為；Shift、Cmd 另有副作用 | macOS 不提供 Ctrl；按住修飾鍵時攔截連結的預設行為；Options 註明副作用，預設用 Alt／Option |
@@ -510,7 +528,8 @@ v. 開處方；規定，指定
 | 網站樣式衝突 | 網站的 CSS 會影響小視窗；網頁的 `<dialog>`、全螢幕元素或 z-index 會蓋住小視窗 | 從階段 1 就使用 Shadow DOM；小視窗是 `popover`，顯示時進入 top layer（小視窗顯示之後才開啟的 dialog 或全螢幕元素仍會蓋住它，重新觸發即可） |
 | 網頁開著 modal `<dialog>` | 小視窗畫在 dialog 上面，但 dialog 以外的元素（包括小視窗）都是 inert：看得到但無法點擊、捲動或選字 | 選取在 modal dialog 裡時，把小視窗的外層元素放進那個 dialog，關閉小視窗時搬回 `<html>` 底下（多一個子元素可能影響網頁的 `:last-child` 之類的樣式，所以不留在裡面） |
 | 小視窗的事件傳到網頁 | 網頁常用「點在 dialog 的範圍外就關閉」的寫法，小視窗多半畫在範圍外，按小視窗裡的按鈕會把網頁的 dialog 關掉；網頁的快捷鍵也可能被觸發 | 小視窗裡的滑鼠與鍵盤事件不往網頁傳（`stopPropagation`）；按鈕按下時不搶走焦點，網頁的選取維持原狀 |
-| 網站內容安全政策 | 部分網站（例如 GitHub）可能擋掉在頁面裡播放的外部音檔 | 播放失敗就改用 `speechSynthesis`；若要保留真人發音，再考慮用 offscreen document 播放 |
+| 網站內容安全政策 | 部分網站（例如 GitHub）會擋掉在頁面裡用網址載入的音檔 | 錄音由 background 下載，content script 用 Web Audio 播放已經在記憶體裡的內容，不受 `media-src` 限制（見 ADR 0006）；播放失敗就改用 `speechSynthesis` |
+| Free Dictionary 的音檔失效 | API 回應裡的音檔網址全部回應 404（2026 年 12 月實測） | 改向錄音的出處 Wikimedia Commons 下載，原本的網址留作備援；都失敗就用語音合成 |
 | PDF 論文 | Chrome 內建 PDF 檢視器無法注入 content script；文字層一行一個元素；不是所有 PDF 網址都看得出是 PDF | 內建 PDF.js 預建檢視器；PDF 專用的 Context 擷取；用 `HEAD` 請求確認類型 |
 | 無法注入的頁面 | `chrome://`、Chrome 線上應用程式商店；安裝前就開著的分頁 | 屬正常限制；舊分頁重新整理即可 |
 | iframe 內容 | 預設不會注入；彈窗畫在 iframe 裡面，小的 iframe 會把彈窗裁掉 | 註冊時設定 `allFrames: true`；彈窗被裁切列為已知限制 |
@@ -570,7 +589,7 @@ v. 開處方；規定，指定
 - [ ] 翻譯備援：讓 Google 端點失敗時，自動改用 DeepL 並標示來源
 - [ ] 斷網時：ECDICT 仍可離線查詢；Free Dictionary 區塊安靜省略
 - [ ] 詞庫匯入：匯入途中關掉 Options 頁面，再開啟時從中斷處繼續；匯入完成前查單字會退回翻譯
-- [ ] 發音：在 GitHub 上也能發音（音檔被擋時改用語音合成）
+- [x] 發音：在 GitHub 上也能播放錄音（用自動化的 Chrome 在 github.com 上驗證：錄音有播放、沒有違反內容安全政策的訊息）；沒有錄音的字（例如 `metformin`）用語音合成
 - [ ] PDF：線上 PDF（含網址不以 `.pdf` 結尾的）與本機 PDF 都能在內建檢視器中觸發 Lookup；Context 是完整的一句
 - [ ] 列入筆記：
   - [ ] Notes System 未設定或斷線時，Note 留在佇列；恢復後自動送出並從佇列刪除
@@ -587,6 +606,7 @@ v. 開處方；規定，指定
 - OpenCC（簡繁轉換）：https://github.com/BYVoid/OpenCC
 - OpenCC 台灣用語詞庫（`tw-phrases.json` 的挑選來源）：https://github.com/BYVoid/OpenCC/blob/master/data/dictionary/TWPhrases.txt
 - Free Dictionary API：https://dictionaryapi.dev
+- Wikimedia Commons API（`prop=imageinfo`，由檔案頁面編號查檔案網址）：https://commons.wikimedia.org/w/api.php
 - DeepL API：https://www.deepl.com/pro-api
 - Anthropic API（Claude）：https://docs.anthropic.com
 - PDF.js：https://mozilla.github.io/pdf.js/

@@ -77,6 +77,21 @@
     if (onExcludedSite) closePopup();
   }
 
+  // 按下發音按鈕時，由小視窗呼叫：請 background 下載錄音，回傳音檔內容（base64）；拿不到就回傳 null。
+  async function loadAudio(audio) {
+    const response = await sendToBackground({ type: 'pronunciation', audio });
+    return response?.ok ? response.data : null;
+  }
+
+  // 分段顯示的第二段（dev_plan.md 4.4）：小視窗已經顯示 ECDICT 的詞條，再補上 Free Dictionary 的內容。
+  // 失敗、查不到都不處理，小視窗維持原狀。
+  async function enrichDictionary(requestId, dictionary) {
+    const words = dictionary.entries.map((entry) => entry.word);
+    const response = await sendToBackground({ type: 'enrich', requestId, words });
+    if (currentRequestId !== requestId) return;
+    if (response?.ok) GlossPopup.addEnrichments(response.enrichments, { loadAudio });
+  }
+
   async function startLookup(pointer) {
     const selection = window.getSelection();
     const text = selection?.toString().trim() ?? '';
@@ -100,6 +115,7 @@
       GlossPopup.showError(anchor, 'Gloss 已重新載入或停用，請重新整理這個分頁');
     } else if (response?.ok && response.dictionary) {
       GlossPopup.showDictionary(anchor, response.dictionary);
+      enrichDictionary(requestId, response.dictionary);
     } else if (response?.ok) {
       GlossPopup.showTranslation(anchor, response.translation, {
         dictionaryNotReady: response.dictionaryNotReady === true,

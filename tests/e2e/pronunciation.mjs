@@ -1,11 +1,14 @@
-// 發音按鈕：每個詞條一顆、用語音合成念出 Lemma（en-US，有本機英文語音就用本機的，不挑特效語音）；按下時不搶焦點、事件不傳給網頁；
+// 發音按鈕（沒有錄音可播的情況；有錄音時見 enrich.mjs）：每個詞條一顆、用語音合成念出 Lemma
+// （en-US，有本機英文語音就用本機的，不挑特效語音）；按下時不搶焦點、事件不傳給網頁；
 // 選取在網頁的 modal dialog 裡時，小視窗放進 dialog 才點得到，關閉後搬回原處。
-import { launch, startServer, check, done, sleep, shot } from './lib.mjs';
-import { popupState, popupElements, contentWorld, visible, textOf, wordPoint, altDoubleClick } from './helpers.mjs';
+import { launch, startServer, sw, check, done, sleep, shot } from './lib.mjs';
+import { popupState, popupElements, contentWorld, visible, textOf, wordPoint, altDoubleClick, stubEnrichSources } from './helpers.mjs';
 
 const { srv, port } = await startServer();
 const { browser, swErrors } = await launch({ dictionary: 'import' });
 try {
+  // Free Dictionary 一律回答查不到：每個詞條都沒有錄音，按下去用的是語音合成。
+  await stubEnrichSources(await sw(browser));
   const page = await browser.newPage();
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
