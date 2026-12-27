@@ -249,6 +249,9 @@ const GlossPopup = (() => {
   let repositionFrame = 0;
   // 正在念的那一句。要留著參考：Chrome 會在念完之前回收沒有人參考的 utterance，end 事件就不會觸發。
   let utterance = null;
+  // 最近一次按下發音按鈕的編號，以及是否已經等過語音清單載入（見 voicesReady）。
+  let speakRequest = 0;
+  let voicesWaited = false;
 
   // 小視窗的外層元素要放在哪裡。平常放在 <html> 底下；選取在網頁的 modal <dialog> 裡時放進那個 dialog：
   // modal dialog 開著時，dialog 以外的元素都是 inert，小視窗就算畫在最上層也點不到、捲不動。
@@ -331,21 +334,66 @@ const GlossPopup = (() => {
     return svg;
   }
 
-  // 念英文用的語音：本機的優先於遠端的，其次美式英文優先。
+  // macOS 內建的特效語音（唱歌、鐘聲、機器人等）。它們和正常語音一樣是本機的 en-US 語音，
+  // Web Speech API 沒有欄位可以分辨，只能靠名稱；不排到後面的話，照字母順序會先挑到 Albert。
+  const NOVELTY_VOICES = new Set([
+    'Albert', 'Bad News', 'Bahh', 'Bells', 'Boing', 'Bubbles', 'Cellos', 'Deranged', 'Good News', 'Hysterical',
+    'Jester', 'Organ', 'Pipe Organ', 'Superstar', 'Trinoids', 'Whisper', 'Wobble', 'Zarvox',
+  ]);
+  // 條件相同時優先用的語音，依序。Samantha 是 macOS 內建的美式英文語音；其他的要使用者自己下載才有。
+  const PREFERRED_VOICES = ['Samantha', 'Ava', 'Allison', 'Evan', 'Nathan', 'Susan', 'Zoe', 'Tom', 'Alex'];
+  // 語音清單還沒載入時，最多等這麼久（毫秒）。
+  const VOICE_WAIT_MS = 500;
+
+  // 念英文用的語音：本機的優先於遠端的，其次正常語音優先於特效語音、美式英文優先、PREFERRED_VOICES 裡排前面的優先。
   // 遠端語音（Chrome 內建的「Google US English」等）會把要念的字送到 Google 的語音服務，
   // 只在沒有本機英文語音時才用（例如只裝了中文語音的 Windows）；不指定的話，預設語音是中文的電腦會用中文語音念英文。
-  // 語音清單是非同步載入的，第一次呼叫 getVoices() 可能是空的（speakButton 會先呼叫一次讓它開始載入）；
   // 沒挑到就交給瀏覽器依 lang 決定。
   function englishVoice() {
-    const rank = (voice) => (voice.localService ? 0 : 2) + (/^en[-_]US$/i.test(voice.lang) ? 0 : 1);
+    // 高音質版本的名稱後面帶括號，例如「Samantha (Enhanced)」「Eddy (英文（美國）)」。
+    const baseName = (voice) => voice.name.replace(/\s*[(（].*$/, '');
+    const rank = (voice) => {
+      const preferred = PREFERRED_VOICES.indexOf(baseName(voice));
+      return (
+        (voice.localService ? 0 : 1000) +
+        (NOVELTY_VOICES.has(baseName(voice)) ? 100 : 0) +
+        (/^en[-_]US$/i.test(voice.lang) ? 0 : 50) +
+        (preferred === -1 ? PREFERRED_VOICES.length : preferred)
+      );
+    };
     const voices = speechSynthesis.getVoices().filter((voice) => /^en\b/i.test(voice.lang));
     return voices.sort((a, b) => rank(a) - rank(b))[0] ?? null;
   }
 
+  // 語音清單是非同步載入的，第一次呼叫 getVoices() 可能是空的（speakButton 會先呼叫一次讓它開始載入）。
+  // 清單還是空的就等 voiceschanged，否則第一次會用瀏覽器預設的語音念、之後才換成挑到的語音，前後聲音不一樣。
+  // 只等一次：等過還是空的，就是這個環境沒有語音清單，之後不再讓每次按下都多等。
+  function voicesReady() {
+    if (voicesWaited || speechSynthesis.getVoices().length > 0) return null;
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        speechSynthesis.removeEventListener('voiceschanged', finish);
+        voicesWaited = true;
+        resolve();
+      };
+      const timer = setTimeout(finish, VOICE_WAIT_MS);
+      speechSynthesis.addEventListener('voiceschanged', finish);
+    });
+  }
+
   // 用語音合成念出 text（dev_plan.md 4.4）。念的時候 button 顯示成作用中。
-  function speak(text, button) {
+  async function speak(text, button) {
+    const request = ++speakRequest;
     // 還在念上一句就先停掉。沒有在念時不呼叫 cancel：緊接著的 speak 有時會被一起取消。
     if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+
+    const waiting = voicesReady();
+    if (waiting) {
+      await waiting;
+      // 等的時候又按了別的發音按鈕：只念最後按的那一個。
+      if (request !== speakRequest) return;
+    }
 
     const next = new SpeechSynthesisUtterance(text);
     next.lang = 'en-US';

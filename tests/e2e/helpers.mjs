@@ -2,6 +2,16 @@
 
 // 透過 CDP 讀 closed shadow root 裡的彈窗（DevTools 看得到 closed root）
 export async function popupState(page, frame = null) {
+  // 讀到一半彈窗的外層元素被搬動（搬進或搬出 modal dialog）的話，剛拿到的 nodeId 會失效；重讀一次。
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readPopupState(page);
+    } catch (error) {
+      if (attempt >= 3 || !/Could not find node with given id/.test(String(error))) throw error;
+    }
+  }
+}
+async function readPopupState(page) {
   const cdp = await page.createCDPSession();
   try {
     const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });

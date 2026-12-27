@@ -1,4 +1,4 @@
-// 發音按鈕：每個詞條一顆、用語音合成念出 Lemma（en-US，有本機英文語音就用本機的）；按下時不搶焦點、事件不傳給網頁；
+// 發音按鈕：每個詞條一顆、用語音合成念出 Lemma（en-US，有本機英文語音就用本機的，不挑特效語音）；按下時不搶焦點、事件不傳給網頁；
 // 選取在網頁的 modal dialog 裡時，小視窗放進 dialog 才點得到，關閉後搬回原處。
 import { launch, startServer, check, done, sleep, shot } from './lib.mjs';
 import { popupState, popupElements, contentWorld, visible, textOf, wordPoint, altDoubleClick } from './helpers.mjs';
@@ -57,8 +57,12 @@ try {
   console.log('speech');
   await page.evaluate(() => { window.__pageClicks = 0; });
   await page.mouse.click(buttons[0].center.x, buttons[0].center.y);
-  await sleep(100);
-  let said = await spoken();
+  // 語音清單還沒載入時，會先等它載入（最多 500 ms）才念
+  let said = [];
+  for (let i = 0; i < 20 && said.length === 0; i++) {
+    await sleep(50);
+    said = await spoken();
+  }
   check('click speaks the Lemma in en-US', said.length === 1 && said[0].text === 'prescribe' && said[0].lang === 'en-US', JSON.stringify(said));
   // Windows 上雙擊會連後面的空格一起選
   const untouched = await page.evaluate(() => ({ selection: getSelection().toString().trim(), focus: document.activeElement?.tagName }));
@@ -94,6 +98,14 @@ try {
   const used = voices.find((v) => v.name === said[1]?.voice) ?? null;
   console.log(`    English voices here: ${english.map((v) => v.name).join('; ') || '(none)'}; used: ${used?.name ?? '(browser default)'}`);
   check('picks an English voice when there is one, a local one when possible', english.length === 0 ? used === null : /^en\b/i.test(used?.lang ?? '') && used.local === english.some((v) => v.local), JSON.stringify(used));
+  // macOS 的特效語音和正常語音一樣是本機的 en-US 語音，照字母順序 Albert 排第一個；有正常的英文語音時不能挑到它們。
+  const novelty = new Set(['Albert', 'Bad News', 'Bahh', 'Bells', 'Boing', 'Bubbles', 'Cellos', 'Deranged', 'Good News', 'Hysterical', 'Jester', 'Organ', 'Pipe Organ', 'Superstar', 'Trinoids', 'Whisper', 'Wobble', 'Zarvox']);
+  const isNovelty = (v) => novelty.has(v.name.replace(/\s*[(（].*$/, ''));
+  const normalLocal = english.filter((v) => v.local === english.some((e) => e.local) && !isNovelty(v));
+  check('does not pick a novelty voice when a normal one exists', normalLocal.length === 0 || (used !== null && !isNovelty(used)), JSON.stringify(used));
+  if (english.some((v) => v.name === 'Samantha' && v.local)) check('prefers Samantha on macOS', used?.name === 'Samantha', JSON.stringify(used));
+  // 第一次按下時語音清單可能還沒載入；等它載入再念，前後兩次才會是同一個語音。
+  check('first and second click use the same voice', said[0]?.voice === said[1]?.voice, `${said[0]?.voice} / ${said[1]?.voice}`);
 
   console.log('modal dialog on the page');
   await page.mouse.click(900, 780);
