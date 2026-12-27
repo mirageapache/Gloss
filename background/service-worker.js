@@ -3,6 +3,8 @@
 
 import { EXCLUDED_SITES_KEY, isExcluded, loadExcludedSites, toExcludeMatches } from './excluded.js';
 import { handleLookup } from './lookup.js';
+import { handleEnrich } from './enrich.js';
+import { handlePronunciation } from './pronunciation.js';
 import { isDictionaryReady } from './ecdict-db.js';
 
 const CONTENT_SCRIPT_ID = 'gloss-content';
@@ -73,11 +75,14 @@ function isSenderExcluded(message, sender) {
   return isExcluded(sender.url, sender.tab?.url, ...ancestorOriginsOf(message));
 }
 
-async function respondToLookup(message, sender) {
-  if (await isSenderExcluded(message, sender)) {
-    return { ok: false, error: 'excluded' };
-  }
-  return handleLookup(message);
+// 會把資料送出去的訊息一律包在這裡面：先檢查 Excluded Site，命中就直接回應、不呼叫 handler。
+function unlessExcluded(handler) {
+  return async (message, sender) => {
+    if (await isSenderExcluded(message, sender)) {
+      return { ok: false, error: 'excluded' };
+    }
+    return handler(message);
+  };
 }
 
 // content script 用來確認自己是不是在 Excluded Site 上（清單改變後、iframe 載入時）。
@@ -85,8 +90,11 @@ async function respondToIsExcluded(message, sender) {
   return { excluded: await isSenderExcluded(message, sender) };
 }
 
+// 新增訊息時，除了 is-excluded 以外都要用 unlessExcluded 包起來（tests/invariants.test.mjs 會檢查）。
 const MESSAGE_HANDLERS = {
-  lookup: respondToLookup,
+  lookup: unlessExcluded(handleLookup),
+  enrich: unlessExcluded(handleEnrich),
+  pronunciation: unlessExcluded(handlePronunciation),
   'is-excluded': respondToIsExcluded,
 };
 
